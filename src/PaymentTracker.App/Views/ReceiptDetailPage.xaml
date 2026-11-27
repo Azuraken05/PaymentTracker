@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:zxing="clr-namespace:ZXing.Net.Maui.Controls;assembly=ZXing.Net.MAUI.Controls"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             x:Class="PaymentTracker.App.Views.ReceiptDetailPage"
+             Title="Digital Receipt">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="600" HorizontalOptions="Center">
+
+                <!-- Paper-Ticket Card -->
+                <Border Style="{DynamicResource LedgerCard}" Padding="20">
+                    <VerticalStackLayout Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <VerticalStackLayout Spacing="2">
+                                <Label Text="{Binding RoomTitle}" FontFamily="JakartaBold" FontSize="18" />
+                                <Label Text="{Binding OrgSubtitle}" Style="{DynamicResource MutedLabel}" />
+                            </VerticalStackLayout>
+                            <HorizontalStackLayout Grid.Column="1" Spacing="6" VerticalOptions="Start">
+                                <Border Style="{DynamicResource ChipBorder}" IsVisible="{Binding IsEdited}">
+                                    <Label Text="Edited" FontSize="11" TextColor="{DynamicResource WarningColor}" FontFamily="JakartaBold" />
+                                </Border>
+                                <Border BackgroundColor="{DynamicResource AccentColor}" StrokeThickness="0" StrokeShape="RoundRectangle 99" Padding="12,6">
+                                    <Label Text="{Binding StatusLabel}" FontFamily="JakartaBold" FontSize="12" TextColor="{DynamicResource OnAccentColor}" />
+                                </Border>
+                            </HorizontalStackLayout>
+                        </Grid>
+
+                        <Label Text="{Binding AmountText}" FontFamily="JetBrainsMonoBold" FontSize="34" />
+
+                        <BoxView HeightRequest="1" Color="{DynamicResource OutlineColor}" />
+
+                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+                            <Label Text="Receipt No." Style="{DynamicResource MutedLabel}" />
+                            <Label Grid.Column="1" Text="{Binding ReceiptNo}" Style="{DynamicResource MonoLabel}" HorizontalTextAlignment="End" />
+
+                            <Label Grid.Row="1" Text="Student" Style="{DynamicResource MutedLabel}" />
+                            <Label Grid.Row="1" Grid.Column="1" Text="{Binding StudentName}" FontFamily="JakartaSemiBold" HorizontalTextAlignment="End" />
+
+                            <Label Grid.Row="2" Text="Student No." Style="{DynamicResource MutedLabel}" />
+                            <Label Grid.Row="2" Grid.Column="1" Text="{Binding StudentNumber}" Style="{DynamicResource MonoLabel}" HorizontalTextAlignment="End" />
+
+                            <Label Grid.Row="3" Text="Folder" Style="{DynamicResource MutedLabel}" />
+                            <Label Grid.Row="3" Grid.Column="1" Text="{Binding FolderName}" HorizontalTextAlignment="End" />
+
+                            <Label Grid.Row="4" Text="Purpose" Style="{DynamicResource MutedLabel}" />
+                            <Label Grid.Row="4" Grid.Column="1" Text="{Binding Purpose}" HorizontalTextAlignment="End" />
+
+                            <Label Grid.Row="5" Text="Mode" Style="{DynamicResource MutedLabel}" />
+                            <Label Grid.Row="5" Grid.Column="1" Text="{Binding PaymentMode}" HorizontalTextAlignment="End" />
+
+                            <Label Grid.Row="6" Text="Reference" Style="{DynamicResource MutedLabel}" />
+                            <Label Grid.Row="6" Grid.Column="1" Text="{Binding ReferenceDisplay}" Style="{DynamicResource MonoLabel}" HorizontalTextAlignment="End" />
+                        </Grid>
+
+                        <Label Text="{Binding RemainingBalanceText, StringFormat='Remaining Balance: {0}'}"
+                               IsVisible="{Binding IsPartial}"
+                               TextColor="{DynamicResource WarningColor}"
+                               FontFamily="JakartaBold" />
+
+                        <Label Text="{Binding VoidDetails}"
+                               IsVisible="{Binding IsVoided}"
+                               TextColor="{DynamicResource DangerColor}"
+                               FontFamily="JakartaSemiBold" />
+
+                        <BoxView HeightRequest="1" Color="{DynamicResource OutlineColor}" />
+
+                        <zxing:BarcodeGeneratorView Value="{Binding QrPayload}"
+                                                    Format="QrCode"
+                                                    WidthRequest="190"
+                                                    HeightRequest="190"
+                                                    ForegroundColor="Black"
+                                                    BackgroundColor="White"
+                                                    HorizontalOptions="Center" />
+
+                        <Label Text="{Binding RecordedByText}" Style="{DynamicResource MutedLabel}" HorizontalTextAlignment="Center" />
+                        <Label Text="{Binding IssuedDateText}" Style="{DynamicResource MutedLabel}" HorizontalTextAlignment="Center" />
+                        <Label Text="{Binding FooterNote}" Style="{DynamicResource MutedLabel}" HorizontalTextAlignment="Center" />
+
+                        <Image Source="{Binding ProofImagePath}" IsVisible="{Binding HasProofImage}" HeightRequest="180" Aspect="AspectFit" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <Button Text="Save PNG" Style="{DynamicResource PrimaryButton}" Command="{Binding SavePngCommand}" />
+                    <Button Grid.Column="1" Text="Share" Style="{DynamicResource AccentButton}" Command="{Binding SharePngCommand}" />
+                </Grid>
+
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="10" IsVisible="{Binding CanEditOrVoid}">
+                    <Button Text="Edit Receipt" Style="{DynamicResource SecondaryButton}" Command="{Binding EditReceiptCommand}" />
+                    <Button Grid.Column="1" Text="Void Receipt" Style="{DynamicResource DangerButton}" Command="{Binding VoidReceiptCommand}" />
+                </Grid>
+
+                <Button Text="View Edit History" Style="{DynamicResource SecondaryButton}" Command="{Binding ViewEditHistoryCommand}" />
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

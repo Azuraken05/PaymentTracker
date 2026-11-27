@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             x:Class="PaymentTracker.App.Views.BackupRestorePage"
+             Title="Backup &amp; Restore">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="600" HorizontalOptions="Center">
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="12">
+                        <Label Text="Local JSON Backup" Style="{DynamicResource SectionHeadingLabel}" />
+                        <Label Text="{Binding StatusText}" Style="{DynamicResource MutedLabel}" />
+                        <Button Text="Export JSON Backup" Style="{DynamicResource PrimaryButton}" Command="{Binding ExportBackupCommand}" />
+                        <Button Text="Restore from JSON File" Style="{DynamicResource SecondaryButton}" Command="{Binding RestoreBackupCommand}" />
+                    </VerticalStackLayout>
+                </Border>
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

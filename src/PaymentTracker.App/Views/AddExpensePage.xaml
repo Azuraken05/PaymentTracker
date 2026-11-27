@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             x:Class="PaymentTracker.App.Views.AddExpensePage"
+             Title="Add Expense">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="720" HorizontalOptions="Center">
+                <Label Text="{Binding SectionName, StringFormat='Folder: {0}'}" FontFamily="JakartaSemiBold" TextColor="{DynamicResource WarningColor}" />
+
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="12">
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Expense Title" Style="{DynamicResource MutedLabel}" />
+                            <Entry Text="{Binding Title}" Placeholder="e.g., Tarpaulin Printing" />
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Amount (PHP)" Style="{DynamicResource MutedLabel}" />
+                            <Entry Text="{Binding AmountText}" Keyboard="Numeric" Placeholder="0.00" FontFamily="JetBrainsMonoBold" FontSize="20" />
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Category" Style="{DynamicResource MutedLabel}" />
+                            <Picker ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategory}" />
+                        </VerticalStackLayout>
+
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <VerticalStackLayout Spacing="2">
+                                <Label Text="Paid from Physical Cash on Hand" FontFamily="JakartaSemiBold" />
+                                <Label Text="Deducts from your collector cash balance for shift count" Style="{DynamicResource MutedLabel}" FontSize="12" />
+                            </VerticalStackLayout>
+                            <Switch Grid.Column="1" IsToggled="{Binding PaidFromCash}" />
+                        </Grid>
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Notes (Optional)" Style="{DynamicResource MutedLabel}" />
+                            <Editor Text="{Binding Notes}" HeightRequest="80" Placeholder="Vendor or receipt notes" />
+                        </VerticalStackLayout>
+
+                        <Button Text="Attach Expense Receipt Photo" Style="{DynamicResource SecondaryButton}" Command="{Binding PickProofCommand}" />
+                        <Image Source="{Binding LocalProofPath}" IsVisible="{Binding HasProof}" HeightRequest="160" Aspect="AspectFit" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Label Text="{Binding ErrorText}" TextColor="{DynamicResource DangerColor}" IsVisible="{Binding HasError}" />
+                <Button Text="Save Expense" Style="{DynamicResource PrimaryButton}" Command="{Binding SaveExpenseCommand}" />
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

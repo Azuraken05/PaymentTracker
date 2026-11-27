@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:models="clr-namespace:PaymentTracker.Core.Models;assembly=PaymentTracker.Core"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.FolderDetailPage"
+             Title="{Binding FolderName}">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="16,12,16,96" Spacing="14">
+
+                <!-- Breadcrumb + Subfolder Merge Toggle -->
+                <Label Text="{Binding BreadcrumbText}" Style="{DynamicResource MutedLabel}" />
+
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsSubfolder}" Padding="14">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="Merge gross collected into parent folder" FontFamily="JakartaSemiBold" />
+                            <Label Text="Subfolders cannot contain nested subfolders." Style="{DynamicResource MutedLabel}" FontSize="12" />
+                        </VerticalStackLayout>
+                        <Switch Grid.Column="1" IsToggled="{Binding MergeGrossToParent}" IsEnabled="{Binding CanWrite}" />
+                    </Grid>
+                </Border>
+
+                <!-- Financial Summary Card -->
+                <Border Style="{DynamicResource HeroCard}" Padding="18">
+                    <VerticalStackLayout Spacing="12">
+                        <Grid ColumnDefinitions="*,*,*">
+                            <VerticalStackLayout Spacing="2">
+                                <Label Text="GROSS" FontSize="11" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.75" />
+                                <Label Text="{Binding GrossCollectedText}" FontFamily="JetBrainsMonoBold" FontSize="16" TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                <Label Text="EXPENSES" FontSize="11" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.75" />
+                                <Label Text="{Binding ExpensesTotalText}" FontFamily="JetBrainsMonoBold" FontSize="16" TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="2" Spacing="2">
+                                <Label Text="NET BALANCE" FontSize="11" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.75" />
+                                <Label Text="{Binding NetBalanceText}" FontFamily="JetBrainsMonoBold" FontSize="16" TextColor="{DynamicResource AccentColor}" />
+                            </VerticalStackLayout>
+                        </Grid>
+
+                        <Label Text="{Binding MergedBreakdownText}"
+                               IsVisible="{Binding HasMergedBreakdown}"
+                               FontSize="12"
+                               TextColor="{DynamicResource OnHeroSurfaceColor}"
+                               Opacity="0.85" />
+
+                        <VerticalStackLayout Spacing="4" IsVisible="{Binding HasTargetFee}">
+                            <Label Text="{Binding TargetFeeLabel}" FontSize="12" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.85" />
+                            <ProgressBar Progress="{Binding TargetProgress}" ProgressColor="{DynamicResource AccentColor}" />
+                        </VerticalStackLayout>
+
+                        <Button Text="Export Excel (.xlsx)"
+                                Style="{DynamicResource AccentButton}"
+                                HeightRequest="40"
+                                Command="{Binding ExportExcelCommand}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Single-level Subfolders Strip (hidden inside subfolders) -->
+                <VerticalStackLayout Spacing="8" IsVisible="{Binding CanAddSubfolder}">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label Text="Subfolders" Style="{DynamicResource SectionHeadingLabel}" VerticalTextAlignment="Center" />
+                        <Button Grid.Column="1"
+                                Text="Add Subfolder"
+                                Style="{DynamicResource SecondaryButton}"
+                                HeightRequest="36"
+                                Command="{Binding CreateSubfolderCommand}" />
+                    </Grid>
+                    <CollectionView ItemsSource="{Binding Subfolders}" HeightRequest="64" ItemsLayout="HorizontalList">
+                        <CollectionView.ItemTemplate>
+                            <DataTemplate x:DataType="models:Section">
+                                <Border Style="{DynamicResource ChipBorder}" Margin="0,0,8,0" Padding="14,10">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:FolderDetailViewModel}}, Path=OpenSubfolderCommand}"
+                                                              CommandParameter="{Binding .}" />
+                                    </Border.GestureRecognizers>
+                                    <HorizontalStackLayout Spacing="6">
+                                        <Label Text="{x:Static design:Icons.Folder}" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource PrimaryColor}" VerticalTextAlignment="Center" />
+                                        <Label Text="{Binding Name}" FontFamily="JakartaSemiBold" VerticalTextAlignment="Center" />
+                                    </HorizontalStackLayout>
+                                </Border>
+                            </DataTemplate>
+                        </CollectionView.ItemTemplate>
+                    </CollectionView>
+                </VerticalStackLayout>
+
+                <!-- Segmented Control -->
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                    <Button Text="Payments" Style="{DynamicResource SecondaryButton}" Command="{Binding SelectSegmentCommand}" CommandParameter="0" />
+                    <Button Grid.Column="1" Text="Expenses" Style="{DynamicResource SecondaryButton}" Command="{Binding SelectSegmentCommand}" CommandParameter="1" />
+                    <Button Grid.Column="2" Text="Roster" Style="{DynamicResource SecondaryButton}" Command="{Binding SelectSegmentCommand}" CommandParameter="2" />
+                </Grid>
+
+                <!-- Search & Status Chips -->
+                <Border Style="{DynamicResource LedgerCard}" Padding="10,4">
+                    <SearchBar Placeholder="Search student, receipt #, or expense..." Text="{Binding SearchText}" />
+                </Border>
+
+                <HorizontalStackLayout Spacing="8" IsVisible="{Binding IsPaymentsTab}">
+                    <Button Text="All" Style="{DynamicResource SecondaryButton}" HeightRequest="34" Command="{Binding SetStatusFilterCommand}" CommandParameter="All" />
+                    <Button Text="Paid" Style="{DynamicResource SecondaryButton}" HeightRequest="34" Command="{Binding SetStatusFilterCommand}" CommandParameter="Paid" />
+                    <Button Text="Partial" Style="{DynamicResource SecondaryButton}" HeightRequest="34" Command="{Binding SetStatusFilterCommand}" CommandParameter="Partial" />
+                    <Button Text="Voided" Style="{DynamicResource SecondaryButton}" HeightRequest="34" Command="{Binding SetStatusFilterCommand}" CommandParameter="Voided" />
+                </HorizontalStackLayout>
+
+                <!-- Payments List -->
+                <CollectionView ItemsSource="{Binding FilteredPayments}" IsVisible="{Binding IsPaymentsTab}">
+                    <CollectionView.ItemsLayout>
+                        <LinearItemsLayout Orientation="Vertical" ItemSpacing="10" />
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="models:Payment">
+                            <Border Style="{DynamicResource LedgerCard}">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:FolderDetailViewModel}}, Path=OpenReceiptCommand}"
+                                                          CommandParameter="{Binding .}" />
+                                </Border.GestureRecognizers>
+                                <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+                                    <Label Text="{Binding FullName}" FontFamily="JakartaBold" FontSize="15" />
+                                    <Label Grid.Column="1" Text="{Binding Amount, StringFormat='₱{0:#,##0.00}'}" Style="{DynamicResource MonoLabel}" FontSize="15" />
+                                    <Label Grid.Row="1" Text="{Binding ReceiptNo}" Style="{DynamicResource MonoLabel}" FontSize="12" TextColor="{DynamicResource OnSurfaceMutedColor}" />
+                                    <Label Grid.Row="1" Grid.Column="1" Text="{Binding Status}" FontSize="12" FontFamily="JakartaBold" TextColor="{DynamicResource AccentColor}" />
+                                    <Label Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding ActorAttribution, StringFormat='By {0}'}" FontSize="12" Style="{DynamicResource MutedLabel}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+
+                <!-- Expenses List -->
+                <CollectionView ItemsSource="{Binding FilteredExpenses}" IsVisible="{Binding IsExpensesTab}">
+                    <CollectionView.ItemsLayout>
+                        <LinearItemsLayout Orientation="Vertical" ItemSpacing="10" />
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="models:Expense">
+                            <Border Style="{DynamicResource LedgerCard}">
+                                <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+                                    <Label Text="{Binding Title}" FontFamily="JakartaBold" FontSize="15" />
+                                    <Label Grid.Column="1" Text="{Binding Amount, StringFormat='₱{0:#,##0.00}'}" Style="{DynamicResource MonoLabel}" />
+                                    <Label Grid.Row="1" Text="{Binding Category}" Style="{DynamicResource MutedLabel}" />
+                                    <Label Grid.Row="1" Grid.Column="1" Text="{Binding Status}" FontSize="12" FontFamily="JakartaBold" TextColor="{DynamicResource WarningColor}" />
+                                    <Button Grid.Row="2" Grid.Column="1" Text="Void" HeightRequest="32" FontSize="12" Style="{DynamicResource SecondaryButton}"
+                                            Command="{Binding Source={RelativeSource AncestorType={x:Type vm:FolderDetailViewModel}}, Path=VoidExpenseCommand}"
+                                            CommandParameter="{Binding .}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+
+                <!-- Roster Tab -->
+                <VerticalStackLayout Spacing="10" IsVisible="{Binding IsRosterTab}">
+                    <Button Text="Copy Unpaid List" Style="{DynamicResource SecondaryButton}" Command="{Binding CopyUnpaidListCommand}" />
+                    <CollectionView ItemsSource="{Binding FilteredRoster}">
+                        <CollectionView.ItemsLayout>
+                            <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                        </CollectionView.ItemsLayout>
+                        <CollectionView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:RosterRowItem">
+                                <Border Style="{DynamicResource LedgerCard}" Padding="14">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <VerticalStackLayout Spacing="2">
+                                            <Label Text="{Binding DisplayName}" FontFamily="JakartaSemiBold" />
+                                            <Label Text="{Binding StudentNumberDisplay}" Style="{DynamicResource MonoLabel}" FontSize="12" TextColor="{DynamicResource OnSurfaceMutedColor}" />
+                                        </VerticalStackLayout>
+                                        <Border Grid.Column="1" Style="{DynamicResource ChipBorder}" VerticalOptions="Center">
+                                            <Label Text="{Binding StatusText}" FontFamily="JakartaBold" FontSize="12" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </CollectionView.ItemTemplate>
+                    </CollectionView>
+                </VerticalStackLayout>
+
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <!-- Contextual FAB -->
+        <Button Text="{Binding FabText}"
+                Style="{DynamicResource AccentButton}"
+                IsVisible="{Binding CanWrite}"
+                HorizontalOptions="End"
+                VerticalOptions="End"
+                Margin="20"
+                Command="{Binding FabActionCommand}" />
+
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.AppLockPage"
+             Shell.NavBarIsVisible="False">
+    <VerticalStackLayout Padding="32" Spacing="20" VerticalOptions="Center" HorizontalOptions="Center" MaximumWidthRequest="420">
+        <Label Text="{x:Static design:Icons.Fingerprint}"
+               FontFamily="MaterialSymbols"
+               FontSize="64"
+               TextColor="{DynamicResource AccentColor}"
+               HorizontalTextAlignment="Center" />
+        <Label Text="QR Payment Tracker Locked"
+               Style="{DynamicResource PageTitleLabel}"
+               HorizontalTextAlignment="Center" />
+        <Label Text="Verify with biometrics or device PIN to access your ledger."
+               Style="{DynamicResource MutedLabel}"
+               HorizontalTextAlignment="Center" />
+        <Button Text="Unlock"
+                Style="{DynamicResource PrimaryButton}"
+                Command="{Binding UnlockCommand}" />
+    </VerticalStackLayout>
+</ContentPage>

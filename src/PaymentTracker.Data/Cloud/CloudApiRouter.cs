@@ -1,0 +1,133 @@
+using PaymentTracker.Core.Enums;
+using PaymentTracker.Core.Models;
+using PaymentTracker.Core.Services;
+
+namespace PaymentTracker.Data.Cloud;
+
+/// <summary>
+/// Dynamically delegates ICloudApi calls to SimulatedCloudApi when CloudOptions.BaseUrl is empty,
+/// or HttpCloudApi when a Phase 2 server URL is configured.
+/// </summary>
+public sealed class CloudApiRouter : ICloudApi
+{
+    private readonly CloudOptions _options;
+    private readonly SimulatedCloudApi _simulated;
+    private readonly HttpCloudApi _http;
+
+    public CloudApiRouter(CloudOptions options, SimulatedCloudApi simulated, HttpCloudApi http)
+    {
+        _options = options;
+        _simulated = simulated;
+        _http = http;
+    }
+
+    private ICloudApi Active => _options.IsSimulated ? _simulated : _http;
+
+    public bool IsSimulated => _options.IsSimulated;
+
+    public Task<AuthResult> RegisterAsync(string fullName, string email, string password, CancellationToken ct = default) =>
+        Active.RegisterAsync(fullName, email, password, ct);
+
+    public Task<AuthResult> LoginAsync(string email, string password, CancellationToken ct = default) =>
+        Active.LoginAsync(email, password, ct);
+
+    public Task<AuthResult> RefreshTokenAsync(string refreshToken, CancellationToken ct = default) =>
+        Active.RefreshTokenAsync(refreshToken, ct);
+
+    public Task<bool> VerifyEmailAsync(string email, string code, CancellationToken ct = default) =>
+        Active.VerifyEmailAsync(email, code, ct);
+
+    public Task<bool> ForgotPasswordAsync(string email, CancellationToken ct = default) =>
+        Active.ForgotPasswordAsync(email, ct);
+
+    public Task<bool> UpdateProfileAsync(string fullName, CancellationToken ct = default) =>
+        Active.UpdateProfileAsync(fullName, ct);
+
+    public Task<bool> ChangePasswordAsync(string currentPassword, string newPassword, CancellationToken ct = default) =>
+        Active.ChangePasswordAsync(currentPassword, newPassword, ct);
+
+    public Task<bool> DeleteAccountAsync(string password, CancellationToken ct = default) =>
+        Active.DeleteAccountAsync(password, ct);
+
+    public Task<IReadOnlyList<(Room Room, RoomMember Membership, string SigningSecret)>> GetRoomsAsync(CancellationToken ct = default) =>
+        Active.GetRoomsAsync(ct);
+
+    public Task<CloudRoomJoinResult> CreateRoomAsync(Room room, string signingSecret, CancellationToken ct = default) =>
+        Active.CreateRoomAsync(room, signingSecret, ct);
+
+    public Task<bool> UpdateRoomAsync(Room room, CancellationToken ct = default) =>
+        Active.UpdateRoomAsync(room, ct);
+
+    public Task<bool> DeleteRoomAsync(string roomId, string password, CancellationToken ct = default) =>
+        Active.DeleteRoomAsync(roomId, password, ct);
+
+    public Task<CloudRoomJoinResult> JoinRoomAsync(string roomKey, string password, string deviceInfo, CancellationToken ct = default) =>
+        Active.JoinRoomAsync(roomKey, password, deviceInfo, ct);
+
+    public Task<bool> RotateRoomCredentialsAsync(string roomId, string? newKey, string? newPasswordHash, string? newSalt, string? newSigningSecret, long? keyExpiresAt, CancellationToken ct = default) =>
+        Active.RotateRoomCredentialsAsync(roomId, newKey, newPasswordHash, newSalt, newSigningSecret, keyExpiresAt, ct);
+
+    public Task<IReadOnlyList<RoomMember>> GetMembersAsync(string roomId, CancellationToken ct = default) =>
+        Active.GetMembersAsync(roomId, ct);
+
+    public Task<bool> UpdateMemberAsync(string roomId, string userId, RoomRole role, MemberStatus status, CancellationToken ct = default) =>
+        Active.UpdateMemberAsync(roomId, userId, role, status, ct);
+
+    public Task<bool> RemoveMemberAsync(string roomId, string userId, CancellationToken ct = default) =>
+        Active.RemoveMemberAsync(roomId, userId, ct);
+
+    public Task<SyncPushResult> PushOutboxAsync(string roomId, IReadOnlyList<SyncOutboxItem> items, CancellationToken ct = default) =>
+        Active.PushOutboxAsync(roomId, items, ct);
+
+    public Task<SyncPullResult> PullChangesAsync(string roomId, string? sinceCursor, CancellationToken ct = default) =>
+        Active.PullChangesAsync(roomId, sinceCursor, ct);
+
+    public Task<MediaUploadUrlResult> RequestUploadUrlAsync(string roomId, string fileName, string contentType, CancellationToken ct = default) =>
+        Active.RequestUploadUrlAsync(roomId, fileName, contentType, ct);
+
+    public Task<bool> UploadMediaAsync(string uploadUrl, Stream content, string contentType, CancellationToken ct = default) =>
+        Active.UploadMediaAsync(uploadUrl, content, contentType, ct);
+
+    public Task<BillingVerifyResult> VerifyPurchaseAsync(BillingVerifyRequest request, CancellationToken ct = default) =>
+        Active.VerifyPurchaseAsync(request, ct);
+
+    public Task<IReadOnlyList<Entitlement>> GetEntitlementsAsync(CancellationToken ct = default) =>
+        Active.GetEntitlementsAsync(ct);
+}
+
+public sealed class RoomRealtimeRouter : IRoomRealtimeClient
+{
+    private readonly CloudOptions _options;
+    private readonly SimulatedRealtimeBus _sim;
+    private readonly SignalRRoomRealtimeClient _signalR;
+
+    public event EventHandler<string>? RoomChanged;
+    public event EventHandler<string>? MemberRevoked;
+    public event EventHandler<string>? RoomDeleted;
+
+    public RoomRealtimeRouter(CloudOptions options, SimulatedRealtimeBus sim, SignalRRoomRealtimeClient signalR)
+    {
+        _options = options;
+        _sim = sim;
+        _signalR = signalR;
+
+        _sim.RoomChanged += (_, id) => { if (_options.IsSimulated) RoomChanged?.Invoke(this, id); };
+        _sim.MemberRevoked += (_, id) => { if (_options.IsSimulated) MemberRevoked?.Invoke(this, id); };
+        _sim.RoomDeleted += (_, id) => { if (_options.IsSimulated) RoomDeleted?.Invoke(this, id); };
+
+        _signalR.RoomChanged += (_, id) => { if (!_options.IsSimulated) RoomChanged?.Invoke(this, id); };
+        _signalR.MemberRevoked += (_, id) => { if (!_options.IsSimulated) MemberRevoked?.Invoke(this, id); };
+        _signalR.RoomDeleted += (_, id) => { if (!_options.IsSimulated) RoomDeleted?.Invoke(this, id); };
+    }
+
+    public Task ConnectAsync(string? accessToken, IEnumerable<string> roomIds, CancellationToken ct = default) =>
+        _options.IsSimulated
+            ? _sim.ConnectAsync(accessToken, roomIds, ct)
+            : _signalR.ConnectAsync(accessToken, roomIds, ct);
+
+    public async Task DisconnectAsync()
+    {
+        await _sim.DisconnectAsync();
+        await _signalR.DisconnectAsync();
+    }
+}

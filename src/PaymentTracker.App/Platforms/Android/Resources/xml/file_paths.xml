@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="payment_proofs" path="payment_proofs/" />
+    <files-path name="expense_proofs" path="expense_proofs/" />
+    <cache-path name="shared_exports" path="." />
+    <external-files-path name="external_files" path="." />
+</paths>

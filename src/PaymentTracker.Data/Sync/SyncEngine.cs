@@ -1,0 +1,307 @@
+using PaymentTracker.Core.Enums;
+using PaymentTracker.Core.Models;
+using PaymentTracker.Core.Services;
+
+namespace PaymentTracker.Data.Sync;
+
+public sealed record SyncStatusSnapshot(
+    bool IsSyncing,
+    int PendingCount,
+    long? LastSyncedAt,
+    string? LastError);
+
+public interface ISyncCursorStore
+{
+    string? GetCursor(string roomId);
+    void SetCursor(string roomId, string cursor);
+}
+
+public sealed class SyncEngine
+{
+    private readonly ILocalWorkspaceStore _store;
+    private readonly ICloudApi _cloudApi;
+    private readonly ISessionService _session;
+    private readonly ISecretStore _secretStore;
+    private readonly ISyncCursorStore _cursors;
+    private readonly SemaphoreSlim _syncLock = new(1, 1);
+
+    public SyncStatusSnapshot Status { get; private set; } = new(false, 0, null, null);
+    public event EventHandler<SyncStatusSnapshot>? StatusChanged;
+    public event EventHandler<string>? ActiveRoomRevoked;
+
+    public SyncEngine(
+        ILocalWorkspaceStore store,
+        ICloudApi cloudApi,
+        ISessionService session,
+        ISecretStore secretStore,
+        ISyncCursorStore cursors)
+    {
+        _store = store;
+        _cloudApi = cloudApi;
+        _session = session;
+        _secretStore = secretStore;
+        _cursors = cursors;
+    }
+
+    public async Task RefreshPendingCountAsync()
+    {
+        var pending = await _store.GetPendingOutboxAsync(200);
+        UpdateStatus(Status with { PendingCount = pending.Count });
+    }
+
+    public async Task SynchronizeAsync(bool isOnline, CancellationToken ct = default)
+    {
+        if (_session.Current.Mode != AccountMode.Cloud || !_session.Current.IsAuthenticated)
+        {
+            UpdateStatus(new SyncStatusSnapshot(false, 0, Status.LastSyncedAt, null));
+            return;
+        }
+
+        if (!isOnline)
+        {
+            var pendingOffline = await _store.GetPendingOutboxAsync(200);
+            UpdateStatus(Status with { IsSyncing = false, PendingCount = pendingOffline.Count });
+            return;
+        }
+
+        if (!await _syncLock.WaitAsync(0, ct))
+        {
+            return;
+        }
+
+        try
+        {
+            UpdateStatus(Status with { IsSyncing = true, LastError = null });
+
+            // 1. Upload pending proof media & push batched outbox items per room with exponential backoff
+            var pending = await _store.GetPendingOutboxAsync(100);
+            foreach (var group in pending.GroupBy(p => p.RoomId))
+            {
+                var batch = group.ToList();
+                try
+                {
+                    await UploadProofMediaIfNeededAsync(group.Key, batch, ct);
+                    var pushRes = await _cloudApi.PushOutboxAsync(group.Key, batch, ct);
+                    var rejected = pushRes.RejectedOutboxIds.ToHashSet(StringComparer.Ordinal);
+                    var acked = batch.Where(i => !rejected.Contains(i.Id)).Select(i => i.Id).ToList();
+                    if (acked.Count > 0)
+                    {
+                        await _store.RemoveOutboxItemsAsync(acked);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    foreach (var item in batch)
+                    {
+                        item.Attempts++;
+                        item.LastError = ex.Message;
+                        var backoffSec = Math.Min(300, Math.Pow(2, Math.Min(8, item.Attempts)) * 5);
+                        item.NextAttemptAt = DateTime.UtcNow.AddSeconds(backoffSec).Ticks;
+                        await _store.UpdateOutboxItemAsync(item);
+                    }
+                }
+            }
+
+            // 2. Discover cloud rooms & pull incremental updates
+            var remoteRooms = await _cloudApi.GetRoomsAsync(ct);
+            foreach (var (room, membership, secret) in remoteRooms)
+            {
+                await _store.UpsertRoomAsync(room);
+                await _store.UpsertMemberAsync(membership);
+                if (!string.IsNullOrWhiteSpace(secret))
+                {
+                    await _secretStore.SetAsync(LedgerWorkspaceService.SecretKeyForRoom(room.Id), secret);
+                }
+            }
+
+            var localRooms = (await _store.GetRoomsAsync()).Where(r => !r.IsLocalWorkspace).ToList();
+            foreach (var room in localRooms)
+            {
+                var cursor = _cursors.GetCursor(room.Id);
+                var pull = await _cloudApi.PullChangesAsync(room.Id, cursor, ct);
+
+                if (pull.RevokedRoomIds.Contains(room.Id))
+                {
+                    await WipeRevokedRoomAsync(room.Id);
+                    continue;
+                }
+
+                await ApplyPullChangesAsync(pull);
+                _cursors.SetCursor(room.Id, pull.Cursor);
+            }
+
+            var entitlements = await _cloudApi.GetEntitlementsAsync(ct);
+            if (entitlements.Count > 0)
+            {
+                await _store.ReplaceEntitlementsAsync(entitlements);
+            }
+
+            var remaining = await _store.GetPendingOutboxAsync(200);
+            UpdateStatus(new SyncStatusSnapshot(false, remaining.Count, DateTime.UtcNow.Ticks, null));
+        }
+        catch (Exception ex)
+        {
+            var remaining = await _store.GetPendingOutboxAsync(200);
+            UpdateStatus(new SyncStatusSnapshot(false, remaining.Count, Status.LastSyncedAt, ex.Message));
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+    }
+
+    public async Task WipeRevokedRoomAsync(string roomId)
+    {
+        await _secretStore.RemoveAsync(LedgerWorkspaceService.SecretKeyForRoom(roomId));
+        await _store.DeleteRoomDataLocallyAsync(roomId);
+        if (string.Equals(_session.Current.ActiveRoomId, roomId, StringComparison.Ordinal))
+        {
+            await _session.SetActiveRoomIdAsync(null);
+        }
+        ActiveRoomRevoked?.Invoke(this, roomId);
+    }
+
+    private async Task ApplyPullChangesAsync(SyncPullResult pull)
+    {
+        foreach (var room in pull.Rooms)
+        {
+            var local = await _store.GetRoomAsync(room.Id);
+            if (local is null || room.UpdatedAt >= local.UpdatedAt)
+            {
+                room.SyncState = SyncState.Synced;
+                await _store.UpsertRoomAsync(room);
+            }
+        }
+
+        foreach (var mem in pull.Members)
+        {
+            mem.SyncState = SyncState.Synced;
+            await _store.UpsertMemberAsync(mem);
+        }
+
+        foreach (var sec in pull.Sections)
+        {
+            var local = await _store.GetSectionAsync(sec.Id);
+            if (local is null || sec.UpdatedAt >= local.UpdatedAt)
+            {
+                sec.SyncState = SyncState.Synced;
+                await _store.UpsertSectionAsync(sec);
+            }
+        }
+
+        foreach (var pay in pull.Payments)
+        {
+            var local = await _store.GetPaymentByIdAsync(pay.Id);
+            if (local is null)
+            {
+                pay.SyncState = SyncState.Synced;
+                await _store.UpsertPaymentAsync(pay);
+                continue;
+            }
+            // Conflict resolution: void ALWAYS wins, otherwise last-writer-wins on UpdatedAt
+            if (local.IsVoided && !pay.IsVoided)
+            {
+                continue;
+            }
+            if (pay.IsVoided || pay.UpdatedAt >= local.UpdatedAt)
+            {
+                pay.SyncState = SyncState.Synced;
+                await _store.UpsertPaymentAsync(pay);
+            }
+        }
+
+        foreach (var exp in pull.Expenses)
+        {
+            var local = await _store.GetExpenseByIdAsync(exp.Id);
+            if (local is null)
+            {
+                exp.SyncState = SyncState.Synced;
+                await _store.UpsertExpenseAsync(exp);
+                continue;
+            }
+            if (local.IsVoided && !exp.IsVoided)
+            {
+                continue;
+            }
+            if (exp.IsVoided || exp.UpdatedAt >= local.UpdatedAt)
+            {
+                exp.SyncState = SyncState.Synced;
+                await _store.UpsertExpenseAsync(exp);
+            }
+        }
+
+        foreach (var rs in pull.RosterStudents)
+        {
+            rs.SyncState = SyncState.Synced;
+            await _store.UpsertRosterStudentAsync(rs);
+        }
+
+        foreach (var trn in pull.Turnovers)
+        {
+            var local = await _store.GetTurnoverByIdAsync(trn.Id);
+            if (local is null || trn.UpdatedAt >= local.UpdatedAt)
+            {
+                trn.SyncState = SyncState.Synced;
+                await _store.UpsertTurnoverAsync(trn);
+            }
+        }
+
+        // AuditLogs are strictly append-only
+        foreach (var log in pull.AuditLogs)
+        {
+            log.SyncState = SyncState.Synced;
+            await _store.AppendAuditLogAsync(log);
+        }
+    }
+
+    private async Task UploadProofMediaIfNeededAsync(string roomId, List<SyncOutboxItem> batch, CancellationToken ct)
+    {
+        foreach (var item in batch)
+        {
+            if (string.Equals(item.EntityType, "Payment", StringComparison.Ordinal))
+            {
+                var payment = System.Text.Json.JsonSerializer.Deserialize<Payment>(item.PayloadJson);
+                if (payment is not null &&
+                    string.IsNullOrWhiteSpace(payment.RemoteProofUrl) &&
+                    !string.IsNullOrWhiteSpace(payment.LocalProofPath) &&
+                    File.Exists(payment.LocalProofPath))
+                {
+                    var upload = await _cloudApi.RequestUploadUrlAsync(roomId, Path.GetFileName(payment.LocalProofPath), "image/jpeg", ct);
+                    await using var fs = File.OpenRead(payment.LocalProofPath);
+                    if (await _cloudApi.UploadMediaAsync(upload.UploadUrl, fs, "image/jpeg", ct))
+                    {
+                        payment.RemoteProofUrl = upload.PublicUrl;
+                        await _store.UpsertPaymentAsync(payment);
+                        item.PayloadJson = System.Text.Json.JsonSerializer.Serialize(payment);
+                        await _store.UpdateOutboxItemAsync(item);
+                    }
+                }
+            }
+            else if (string.Equals(item.EntityType, "Expense", StringComparison.Ordinal))
+            {
+                var expense = System.Text.Json.JsonSerializer.Deserialize<Expense>(item.PayloadJson);
+                if (expense is not null &&
+                    string.IsNullOrWhiteSpace(expense.RemoteProofUrl) &&
+                    !string.IsNullOrWhiteSpace(expense.LocalProofPath) &&
+                    File.Exists(expense.LocalProofPath))
+                {
+                    var upload = await _cloudApi.RequestUploadUrlAsync(roomId, Path.GetFileName(expense.LocalProofPath), "image/jpeg", ct);
+                    await using var fs = File.OpenRead(expense.LocalProofPath);
+                    if (await _cloudApi.UploadMediaAsync(upload.UploadUrl, fs, "image/jpeg", ct))
+                    {
+                        expense.RemoteProofUrl = upload.PublicUrl;
+                        await _store.UpsertExpenseAsync(expense);
+                        item.PayloadJson = System.Text.Json.JsonSerializer.Serialize(expense);
+                        await _store.UpdateOutboxItemAsync(item);
+                    }
+                }
+            }
+        }
+    }
+
+    private void UpdateStatus(SyncStatusSnapshot next)
+    {
+        Status = next;
+        StatusChanged?.Invoke(this, next);
+    }
+}

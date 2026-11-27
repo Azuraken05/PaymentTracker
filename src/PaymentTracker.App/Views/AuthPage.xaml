@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.AuthPage"
+             Title="Account">
+    <ContentPage.Resources>
+        <conv:InvertedBoolConverter x:Key="InvertBool" />
+    </ContentPage.Resources>
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="24"
+                                 Spacing="16"
+                                 MaximumWidthRequest="520"
+                                 HorizontalOptions="Center">
+
+                <HorizontalStackLayout Spacing="8">
+                    <Button Text="Back"
+                            Style="{DynamicResource SecondaryButton}"
+                            Command="{Binding BackToWelcomeCommand}" />
+                    <Border Style="{DynamicResource ChipBorder}"
+                            VerticalOptions="Center">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding ConfigureServerUrlCommand}" />
+                        </Border.GestureRecognizers>
+                        <Label Text="{Binding ServerChipText}" FontSize="12" TextColor="{DynamicResource AccentColor}" />
+                    </Border>
+                </HorizontalStackLayout>
+
+                <Label Text="{Binding HeaderTitle}" Style="{DynamicResource PageTitleLabel}" />
+
+                <!-- Segmented Switch -->
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8" IsVisible="{Binding IsUpgradingFromGuest, Converter={StaticResource InvertBool}}">
+                    <Button Text="Sign In"
+                            Command="{Binding ToggleModeCommand}"
+                            CommandParameter="login"
+                            Style="{DynamicResource SecondaryButton}" />
+                    <Button Grid.Column="1"
+                            Text="Create Account"
+                            Command="{Binding ToggleModeCommand}"
+                            CommandParameter="register"
+                            Style="{DynamicResource SecondaryButton}" />
+                </Grid>
+
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="12">
+                        <VerticalStackLayout Spacing="4" IsVisible="{Binding IsRegisterMode}">
+                            <Label Text="Full Name (shown in audit logs)" Style="{DynamicResource MutedLabel}" />
+                            <Entry Text="{Binding FullName}" Placeholder="e.g., Maria Clara" />
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Email" Style="{DynamicResource MutedLabel}" />
+                            <Entry Text="{Binding Email}" Keyboard="Email" Placeholder="officer@school.edu.ph" />
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Password" Style="{DynamicResource MutedLabel}" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <Entry Text="{Binding Password}" IsPassword="{Binding HidePassword}" Placeholder="Min 8 chars (A-Z, a-z, 0-9)" />
+                                <Button Grid.Column="1"
+                                        Text="{Binding PasswordEyeIcon}"
+                                        FontFamily="MaterialSymbols"
+                                        FontSize="20"
+                                        WidthRequest="44"
+                                        HeightRequest="44"
+                                        Style="{DynamicResource SecondaryButton}"
+                                        Command="{Binding TogglePasswordVisibilityCommand}" />
+                            </Grid>
+                            <Label Text="{Binding PasswordStrengthText}"
+                                   IsVisible="{Binding IsRegisterMode}"
+                                   Style="{DynamicResource MutedLabel}" />
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="4" IsVisible="{Binding IsRegisterMode}">
+                            <Label Text="Confirm Password" Style="{DynamicResource MutedLabel}" />
+                            <Entry Text="{Binding ConfirmPassword}" IsPassword="{Binding HidePassword}" Placeholder="Re-enter password" />
+                        </VerticalStackLayout>
+
+                        <Label Text="{Binding ErrorMessage}"
+                               TextColor="{DynamicResource DangerColor}"
+                               IsVisible="{Binding HasError}" />
+
+                        <Button Text="Continue"
+                                Style="{DynamicResource PrimaryButton}"
+                                Command="{Binding SubmitCommand}" />
+
+                        <Button Text="Forgot Password?"
+                                Style="{DynamicResource SecondaryButton}"
+                                IsVisible="{Binding IsRegisterMode, Converter={StaticResource InvertBool}}"
+                                Command="{Binding ForgotPasswordCommand}" />
+                    </VerticalStackLayout>
+                </Border>
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:zxing="clr-namespace:ZXing.Net.Maui.Controls;assembly=ZXing.Net.MAUI.Controls"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             x:Class="PaymentTracker.App.Views.RoomSettingsPage"
+             Title="Room Settings">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="16" Spacing="16" MaximumWidthRequest="720" HorizontalOptions="Center">
+
+                <!-- Profile & Branding -->
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="10">
+                        <Label Text="Room Profile &amp; Receipt Branding" Style="{DynamicResource SectionHeadingLabel}" />
+                        <Entry Text="{Binding RoomName}" IsEnabled="{Binding IsOwner}" Placeholder="Room Name" />
+                        <Entry Text="{Binding OrgSubtitle}" IsEnabled="{Binding IsOwner}" Placeholder="Organization Subtitle" />
+                        <Entry Text="{Binding ReceiptPrefix}" IsEnabled="{Binding IsOwner}" Placeholder="Receipt Prefix (Pro, e.g., CCS)" FontFamily="JetBrainsMonoBold" />
+                        <Entry Text="{Binding ReceiptFooterNote}" IsEnabled="{Binding IsOwner}" Placeholder="Receipt Footer Note (Pro)" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Collection Setup -->
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="Collection Setup" Style="{DynamicResource SectionHeadingLabel}" />
+                        <Grid ColumnDefinitions="*,Auto"><Label Text="Cash" VerticalTextAlignment="Center" /><Switch Grid.Column="1" IsToggled="{Binding ModeCash}" IsEnabled="{Binding IsOwner}" /></Grid>
+                        <Grid ColumnDefinitions="*,Auto"><Label Text="GCash" VerticalTextAlignment="Center" /><Switch Grid.Column="1" IsToggled="{Binding ModeGCash}" IsEnabled="{Binding IsOwner}" /></Grid>
+                        <Grid ColumnDefinitions="*,Auto"><Label Text="Maya" VerticalTextAlignment="Center" /><Switch Grid.Column="1" IsToggled="{Binding ModeMaya}" IsEnabled="{Binding IsOwner}" /></Grid>
+                        <Grid ColumnDefinitions="*,Auto"><Label Text="GoTyme" VerticalTextAlignment="Center" /><Switch Grid.Column="1" IsToggled="{Binding ModeGoTyme}" IsEnabled="{Binding IsOwner}" /></Grid>
+                        <Grid ColumnDefinitions="*,Auto"><Label Text="Bank Transfer" VerticalTextAlignment="Center" /><Switch Grid.Column="1" IsToggled="{Binding ModeBank}" IsEnabled="{Binding IsOwner}" /></Grid>
+                        <Grid ColumnDefinitions="*,Auto"><Label Text="Other Online" VerticalTextAlignment="Center" /><Switch Grid.Column="1" IsToggled="{Binding ModeOther}" IsEnabled="{Binding IsOwner}" /></Grid>
+                        <BoxView HeightRequest="1" Color="{DynamicResource OutlineColor}" />
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="Require Proof Photo for Online Payments" VerticalTextAlignment="Center" />
+                            <Switch Grid.Column="1" IsToggled="{Binding RequireProofPhotoForOnline}" IsEnabled="{Binding IsOwner}" />
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="Default Join Role" VerticalTextAlignment="Center" />
+                            <Picker Grid.Column="1" ItemsSource="{Binding JoinRoleOptions}" SelectedItem="{Binding DefaultJoinRole}" IsEnabled="{Binding IsOwner}" />
+                        </Grid>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Security & Archive -->
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="10">
+                        <Label Text="Security &amp; Invite" Style="{DynamicResource SectionHeadingLabel}" />
+                        <Label Text="{Binding RoomKey, StringFormat='Room Key: {0}'}" Style="{DynamicResource MonoLabel}" FontSize="16" />
+                        <zxing:BarcodeGeneratorView Value="{Binding InviteQrPayload}" Format="QrCode" WidthRequest="140" HeightRequest="140" ForegroundColor="Black" BackgroundColor="White" HorizontalOptions="Center" IsVisible="{Binding IsCloudRoom}" />
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="Emergency Room Lock (Block New Joins)" VerticalTextAlignment="Center" />
+                            <Switch Grid.Column="1" IsToggled="{Binding IsLocked}" IsEnabled="{Binding IsOwner}" />
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="Archive Room (Read-Only)" VerticalTextAlignment="Center" />
+                            <Switch Grid.Column="1" IsToggled="{Binding IsArchived}" IsEnabled="{Binding IsOwner}" />
+                        </Grid>
+
+                        <Button Text="Save Settings" Style="{DynamicResource PrimaryButton}" IsVisible="{Binding IsOwner}" Command="{Binding SaveSettingsCommand}" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8" IsVisible="{Binding IsOwner}">
+                            <Button Text="Rotate Room Key" Style="{DynamicResource SecondaryButton}" IsVisible="{Binding IsCloudRoom}" Command="{Binding RotateKeyCommand}" />
+                            <Button Grid.Column="1" Text="Rotate HMAC Secret" Style="{DynamicResource SecondaryButton}" Command="{Binding RotateSigningSecretCommand}" />
+                        </Grid>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Members -->
+                <Label Text="Members &amp; Cash on Hand" Style="{DynamicResource SectionHeadingLabel}" />
+                <CollectionView ItemsSource="{Binding Members}" SelectionMode="None">
+                    <CollectionView.ItemsLayout>
+                        <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="vm:MemberDisplayRow">
+                            <Border Style="{DynamicResource LedgerCard}" Padding="14">
+                                <VerticalStackLayout Spacing="6">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <Label Text="{Binding Member.UserName}" FontFamily="JakartaBold" />
+                                        <Label Grid.Column="1" Text="{Binding Member.Role}" FontSize="12" FontFamily="JakartaBold" TextColor="{DynamicResource AccentColor}" />
+                                    </Grid>
+                                    <Label Text="{Binding CashOnHandText}" Style="{DynamicResource MonoLabel}" FontSize="12" />
+                                    <HorizontalStackLayout Spacing="8" IsVisible="{Binding CanManage}">
+                                        <Button Text="Collector" Style="{DynamicResource SecondaryButton}" HeightRequest="32" FontSize="11"
+                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:RoomSettingsViewModel}}, Path=ApproveCollectorCommand}" CommandParameter="{Binding .}" />
+                                        <Button Text="Auditor" Style="{DynamicResource SecondaryButton}" HeightRequest="32" FontSize="11"
+                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:RoomSettingsViewModel}}, Path=ApproveAuditorCommand}" CommandParameter="{Binding .}" />
+                                        <Button Text="Ban" Style="{DynamicResource DangerButton}" HeightRequest="32" FontSize="11"
+                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:RoomSettingsViewModel}}, Path=BanMemberCommand}" CommandParameter="{Binding .}" />
+                                    </HorizontalStackLayout>
+                                </VerticalStackLayout>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+
+                <!-- Danger Zone -->
+                <Border Style="{DynamicResource LedgerCard}" Stroke="{DynamicResource DangerColor}" IsVisible="{Binding IsOwner}">
+                    <VerticalStackLayout Spacing="10">
+                        <Label Text="Danger Zone" FontFamily="JakartaBold" TextColor="{DynamicResource DangerColor}" />
+                        <Button Text="Delete Room Forever" Style="{DynamicResource DangerButton}" Command="{Binding DeleteRoomCommand}" />
+                    </VerticalStackLayout>
+                </Border>
+
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

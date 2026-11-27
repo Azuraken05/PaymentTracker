@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:models="clr-namespace:PaymentTracker.Core.Models;assembly=PaymentTracker.Core"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.RoomSwitcherPage"
+             Title="Switch Room">
+    <ScrollView>
+        <VerticalStackLayout Padding="16" Spacing="14" MaximumWidthRequest="720" HorizontalOptions="Center">
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                <Button Text="Create Room" Style="{DynamicResource PrimaryButton}" Command="{Binding CreateRoomCommand}" />
+                <Button Grid.Column="1" Text="Join Room" Style="{DynamicResource AccentButton}" Command="{Binding JoinRoomCommand}" />
+            </Grid>
+
+            <Label Text="Active Rooms" Style="{DynamicResource SectionHeadingLabel}" />
+
+            <CollectionView ItemsSource="{Binding ActiveRooms}" SelectionMode="None">
+                <CollectionView.ItemsLayout>
+                    <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                </CollectionView.ItemsLayout>
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="models:Room">
+                        <Border Style="{DynamicResource LedgerCard}" Padding="14">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:RoomSwitcherViewModel}}, Path=SelectRoomCommand}"
+                                                      CommandParameter="{Binding .}" />
+                            </Border.GestureRecognizers>
+                            <Grid ColumnDefinitions="*,Auto">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{Binding Name}" FontFamily="JakartaBold" FontSize="16" />
+                                    <Label Text="{Binding RoomKey, StringFormat='Key: {0}'}" Style="{DynamicResource MonoLabel}" FontSize="12" TextColor="{DynamicResource OnSurfaceMutedColor}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="1" Text="{x:Static design:Icons.ChevronRight}" Style="{DynamicResource IconLabel}" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+
+            <!-- Collapsible Archived Rooms -->
+            <VerticalStackLayout Spacing="8" IsVisible="{Binding HasArchivedRooms}">
+                <Button Text="{Binding ArchivedHeaderText}" Style="{DynamicResource SecondaryButton}" Command="{Binding ToggleArchivedCommand}" />
+                <CollectionView ItemsSource="{Binding ArchivedRooms}" IsVisible="{Binding IsArchivedExpanded}">
+                    <CollectionView.ItemsLayout>
+                        <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="models:Room">
+                            <Border Style="{DynamicResource LedgerCard}" Padding="14" Opacity="0.85">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:RoomSwitcherViewModel}}, Path=SelectRoomCommand}"
+                                                          CommandParameter="{Binding .}" />
+                                </Border.GestureRecognizers>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <VerticalStackLayout Spacing="2">
+                                        <Label Text="{Binding Name}" FontFamily="JakartaSemiBold" />
+                                        <Label Text="Archived (Read-Only)" FontSize="12" TextColor="{DynamicResource WarningColor}" />
+                                    </VerticalStackLayout>
+                                    <Label Grid.Column="1" Text="{x:Static design:Icons.Archive}" Style="{DynamicResource IconLabel}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+            </VerticalStackLayout>
+
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

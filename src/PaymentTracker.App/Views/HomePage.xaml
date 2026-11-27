@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.HomePage"
+             Title="Home">
+    <Grid RowDefinitions="*,Auto">
+        <ScrollView>
+            <VerticalStackLayout Padding="16,12,16,24" Spacing="16">
+
+                <!-- Header: Room Switcher Pill + Simulated Cloud Chip -->
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <Border Style="{DynamicResource ChipBorder}" Padding="14,8">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding OpenRoomSwitcherCommand}" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="6">
+                            <Label Text="{x:Static design:Icons.FolderOpen}" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource PrimaryColor}" VerticalTextAlignment="Center" />
+                            <Label Text="{Binding RoomName}" FontFamily="JakartaSemiBold" FontSize="14" VerticalTextAlignment="Center" />
+                            <Label Text="{x:Static design:Icons.ExpandMore}" FontFamily="MaterialSymbols" FontSize="18" VerticalTextAlignment="Center" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                    <Border Grid.Column="2" Style="{DynamicResource ChipBorder}" IsVisible="{Binding ShowSimulatedCloudChip}">
+                        <Label Text="Simulated cloud" FontSize="11" TextColor="{DynamicResource AccentColor}" />
+                    </Border>
+                </Grid>
+
+                <!-- Guest Mode Banner -->
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding ShowGuestBanner}" Padding="14">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="Guest mode: data is stored only on this phone. Create a free account to back up and share with officers."
+                                   FontSize="13" />
+                        </VerticalStackLayout>
+                        <Button Grid.Column="1"
+                                Text="Upgrade"
+                                Style="{DynamicResource AccentButton}"
+                                HeightRequest="36"
+                                FontSize="12"
+                                Command="{Binding UpgradeFromGuestCommand}" />
+                        <Button Grid.Column="2"
+                                Text="{x:Static design:Icons.Close}"
+                                FontFamily="MaterialSymbols"
+                                FontSize="16"
+                                WidthRequest="36"
+                                HeightRequest="36"
+                                Style="{DynamicResource SecondaryButton}"
+                                Command="{Binding DismissGuestBannerCommand}" />
+                    </Grid>
+                </Border>
+
+                <!-- Hero Clock Card -->
+                <Border Style="{DynamicResource HeroCard}">
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Command="{Binding ToggleClockFormatCommand}" />
+                    </Border.GestureRecognizers>
+                    <VerticalStackLayout Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="{Binding Greeting}"
+                                   FontFamily="JakartaSemiBold"
+                                   FontSize="16"
+                                   TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                            <Border Grid.Column="1"
+                                    BackgroundColor="{DynamicResource AccentColor}"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 99"
+                                    Padding="10,4">
+                                <Label Text="{Binding RoleBadge}"
+                                       FontFamily="JakartaBold"
+                                       FontSize="11"
+                                       TextColor="{DynamicResource OnAccentColor}" />
+                            </Border>
+                        </Grid>
+
+                        <HorizontalStackLayout Spacing="8" VerticalOptions="End">
+                            <Label Text="{Binding ClockMain}"
+                                   FontFamily="JetBrainsMonoBold"
+                                   FontSize="44"
+                                   TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                            <Border BackgroundColor="#26FFFFFF"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 10"
+                                    Padding="8,4"
+                                    VerticalOptions="Center">
+                                <Label Text="{Binding ClockSeconds}"
+                                       FontFamily="JetBrainsMonoSemiBold"
+                                       FontSize="16"
+                                       TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                            </Border>
+                            <Label Text="{Binding ClockAmPm}"
+                                   IsVisible="{Binding ShowAmPm}"
+                                   FontFamily="JetBrainsMonoMedium"
+                                   FontSize="16"
+                                   TextColor="{DynamicResource OnHeroSurfaceColor}"
+                                   Opacity="0.85"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="{Binding DateText}"
+                                   FontSize="13"
+                                   TextColor="{DynamicResource OnHeroSurfaceColor}"
+                                   Opacity="0.85" />
+                            <Border Grid.Column="1"
+                                    BackgroundColor="#26FFFFFF"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 99"
+                                    Padding="10,4">
+                                <Label Text="{Binding SyncChipText}"
+                                       FontSize="12"
+                                       TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                            </Border>
+                        </Grid>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Quick Actions Row -->
+                <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="8">
+                    <Border Style="{DynamicResource LedgerCard}" Padding="10,12">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding QuickNewPaymentCommand}" />
+                        </Border.GestureRecognizers>
+                        <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                            <Label Text="{x:Static design:Icons.Payments}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource AccentColor}" />
+                            <Label Text="New Pay" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
+                        </VerticalStackLayout>
+                    </Border>
+                    <Border Grid.Column="1" Style="{DynamicResource LedgerCard}" Padding="10,12">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding QuickScanCommand}" />
+                        </Border.GestureRecognizers>
+                        <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                            <Label Text="{x:Static design:Icons.QrCodeScanner}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource PrimaryColor}" />
+                            <Label Text="Scan QR" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
+                        </VerticalStackLayout>
+                    </Border>
+                    <Border Grid.Column="2" Style="{DynamicResource LedgerCard}" Padding="10,12">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding QuickAddExpenseCommand}" />
+                        </Border.GestureRecognizers>
+                        <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                            <Label Text="{x:Static design:Icons.TrendingDown}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource WarningColor}" />
+                            <Label Text="Expense" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
+                        </VerticalStackLayout>
+                    </Border>
+                    <Border Grid.Column="3" Style="{DynamicResource LedgerCard}" Padding="10,12">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding QuickCashCountCommand}" />
+                        </Border.GestureRecognizers>
+                        <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                            <Label Text="{x:Static design:Icons.Savings}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource SuccessColor}" />
+                            <Label Text="Cash Count" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+
+                <!-- Today Strip -->
+                <Border Style="{DynamicResource LedgerCard}" Padding="16">
+                    <Grid ColumnDefinitions="*,*,*">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="TODAY" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                            <Label Text="{Binding TodayReceiptCount, StringFormat='{0} receipts'}" Style="{DynamicResource MonoLabel}" FontSize="15" />
+                        </VerticalStackLayout>
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="CASH ON HAND" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                            <Label Text="{Binding CashOnHandText}" Style="{DynamicResource MonoLabel}" FontSize="15" />
+                        </VerticalStackLayout>
+                        <VerticalStackLayout Grid.Column="2" Spacing="2">
+                            <Label Text="SYNC QUEUE" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                            <Label Text="{Binding PendingSyncCount, StringFormat='{0} pending'}" Style="{DynamicResource MonoLabel}" FontSize="15" />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
+
+                <!-- Folders Header -->
+                <Grid ColumnDefinitions="*,Auto">
+                    <Label Text="Folders" Style="{DynamicResource SectionHeadingLabel}" />
+                    <Label Grid.Column="1" Text="Archived (Read-Only)" IsVisible="{Binding IsRoomArchived}" TextColor="{DynamicResource WarningColor}" FontFamily="JakartaSemiBold" />
+                </Grid>
+
+                <Label Text="No folders yet. Open the Ledger tab to create your first collection folder."
+                       Style="{DynamicResource MutedLabel}"
+                       IsVisible="{Binding HasNoFolders}" />
+
+                <CollectionView ItemsSource="{Binding Folders}" SelectionMode="None">
+                    <CollectionView.ItemsLayout>
+                        <GridItemsLayout Orientation="Vertical" Span="{Binding FolderGridSpan}" HorizontalItemSpacing="12" VerticalItemSpacing="12" />
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="vm:HomeSectionTile">
+                            <Border Style="{DynamicResource LedgerCard}" Padding="16">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:HomeViewModel}}, Path=OpenFolderCommand}"
+                                                          CommandParameter="{Binding .}" />
+                                </Border.GestureRecognizers>
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                    <Label Text="{x:Static design:Icons.Folder}"
+                                           Style="{DynamicResource IconLabel}"
+                                           FontSize="28"
+                                           TextColor="{DynamicResource PrimaryColor}" />
+                                    <VerticalStackLayout Grid.Column="1" Spacing="4">
+                                        <Label Text="{Binding Name}" FontFamily="JakartaBold" FontSize="16" />
+                                        <Label Text="{Binding Description}" Style="{DynamicResource MutedLabel}" LineBreakMode="TailTruncation" />
+                                        <HorizontalStackLayout Spacing="8">
+                                            <Label Text="{Binding CountsSummary}" FontSize="12" TextColor="{DynamicResource AccentColor}" FontFamily="JakartaSemiBold" />
+                                            <Label Text="{Binding DueDateText}" IsVisible="{Binding HasDueDate}" FontSize="12" TextColor="{DynamicResource WarningColor}" />
+                                        </HorizontalStackLayout>
+                                    </VerticalStackLayout>
+                                    <Label Grid.Column="2" Text="{x:Static design:Icons.ChevronRight}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource OnSurfaceMutedColor}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <!-- Single Adaptive AdMob Banner on Home Only (hidden for Pro / Remove Ads, no-op on Windows) -->
+        <controls:AdBannerView Grid.Row="1"
+                               ShowAds="{Binding ShowHomeAdBanner}"
+                               AdUnitId="{Binding AdUnitId}" />
+
+        <controls:LoadingOverlay Grid.RowSpan="2" />
+    </Grid>
+</ContentPage>

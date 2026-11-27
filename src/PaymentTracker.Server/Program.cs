@@ -1,0 +1,85 @@
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+using PaymentTracker.Core.Services;
+using PaymentTracker.Server;
+using PaymentTracker.Server.Data;
+using PaymentTracker.Server.Endpoints;
+using PaymentTracker.Server.Hubs;
+using PaymentTracker.Server.Services;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.Configure<ServerOptions>(builder.Configuration.GetSection("ServerOptions"));
+builder.Services.Configure<AdminSeedOptions>(builder.Configuration.GetSection("AdminSeed"));
+
+builder.Services.AddSingleton<ServerDatabase>();
+builder.Services.AddSingleton<JwtTokenService>();
+builder.Services.AddSingleton<SignedMediaService>();
+builder.Services.AddSingleton<StoreBillingValidator>();
+builder.Services.AddSingleton<MonetizationOptions>();
+builder.Services.AddSingleton<IFeatureGate, FeatureGate>();
+
+builder.Services.AddSignalR();
+builder.Services.AddCors(opts =>
+{
+    opts.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
+});
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer();
+
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<JwtTokenService, Microsoft.Extensions.Options.IOptions<ServerOptions>>((options, jwt, serverOpts) =>
+    {
+        var cfg = serverOpts.Value;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = cfg.JwtIssuer,
+            ValidateAudience = true,
+            ValidAudience = cfg.JwtAudience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = jwt.SigningKey,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromMinutes(1)
+        };
+
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                var path = context.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/rooms"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            }
+        };
+    });
+
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<ServerDatabase>();
+    await db.EnsureInitializedAsync();
+}
+
+app.UseCors();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapClientEndpoints();
+app.MapAdminEndpoints();
+app.MapHub<RoomsHub>("/hubs/rooms");
+app.MapFallbackToFile("/admin/{**slug}", "index.html");
+
+app.Run();
+
+public partial class Program { }

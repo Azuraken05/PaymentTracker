@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             x:Class="PaymentTracker.App.Views.EditReceiptPage"
+             Title="Edit Receipt">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="720" HorizontalOptions="Center">
+                <Label Text="{Binding ReceiptNo}" Style="{DynamicResource MonoLabel}" FontSize="18" />
+
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="12">
+                        <Entry Text="{Binding FirstName}" Placeholder="First Name" />
+                        <Entry Text="{Binding LastName}" Placeholder="Last Name" />
+                        <Entry Text="{Binding StudentNumberSuffix}" Placeholder="Student No. (optional)" FontFamily="JetBrainsMonoRegular" />
+                        <Entry Text="{Binding Purpose}" Placeholder="Purpose" />
+                        <Entry Text="{Binding AmountText}" Keyboard="Numeric" Placeholder="Amount" FontFamily="JetBrainsMonoBold" />
+
+                        <FlexLayout Wrap="Wrap" BindableLayout.ItemsSource="{Binding EnabledModes}">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Button Text="{Binding .}" Style="{DynamicResource SecondaryButton}" HeightRequest="36" Margin="0,0,8,8"
+                                            Command="{Binding Source={RelativeSource AncestorType={x:Type vm:EditReceiptViewModel}}, Path=SelectModeCommand}"
+                                            CommandParameter="{Binding .}" />
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </FlexLayout>
+
+                        <Entry Text="{Binding ReferenceNumber}" IsVisible="{Binding IsOnlineMode}" Placeholder="Reference ID" FontFamily="JetBrainsMonoRegular" />
+                        <Button Text="Update Proof Photo" IsVisible="{Binding IsOnlineMode}" Style="{DynamicResource SecondaryButton}" Command="{Binding PickProofAsyncCommand}" />
+                        <Image Source="{Binding LocalProofPath}" IsVisible="{Binding HasProofImage}" HeightRequest="140" Aspect="AspectFit" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="10">
+                        <Label Text="Edit Reason (Audited)" Style="{DynamicResource SectionHeadingLabel}" />
+                        <FlexLayout Wrap="Wrap" BindableLayout.ItemsSource="{Binding QuickReasons}">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Button Text="{Binding .}" Style="{DynamicResource SecondaryButton}" HeightRequest="34" Margin="0,0,6,6"
+                                            Command="{Binding Source={RelativeSource AncestorType={x:Type vm:EditReceiptViewModel}}, Path=SelectQuickReasonCommand}"
+                                            CommandParameter="{Binding .}" />
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </FlexLayout>
+                        <Entry Text="{Binding EditReason}" Placeholder="Specify edit reason" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Label Text="{Binding ErrorText}" TextColor="{DynamicResource DangerColor}" IsVisible="{Binding HasError}" />
+                <Button Text="Save &amp; Re-Sign QR Receipt" Style="{DynamicResource PrimaryButton}" Command="{Binding SaveChangesCommand}" />
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

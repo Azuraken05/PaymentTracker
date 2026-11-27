@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
+             x:Class="PaymentTracker.App.Views.CreateJoinRoomPage"
+             Title="Room Setup">
+    <ContentPage.Resources>
+        <conv:InvertedBoolConverter x:Key="InvertBool" />
+    </ContentPage.Resources>
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="600" HorizontalOptions="Center">
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsCreateMode}">
+                    <VerticalStackLayout Spacing="12">
+                        <Label Text="Create Private Cloud Room" Style="{DynamicResource SectionHeadingLabel}" />
+                        <Entry Text="{Binding RoomName}" Placeholder="Room Name (e.g., CCS Student Council)" />
+                        <Entry Text="{Binding OrgSubtitle}" Placeholder="Organization Subtitle (optional)" />
+                        <Entry Text="{Binding Password}" IsPassword="True" Placeholder="Room Password (min 8 chars)" />
+                        <Label Text="{Binding StrengthLabel}" Style="{DynamicResource MutedLabel}" />
+                        <Entry Text="{Binding ConfirmPassword}" IsPassword="True" Placeholder="Confirm Room Password" />
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="Require Owner Approval for New Joiners" VerticalTextAlignment="Center" />
+                            <Switch Grid.Column="1" IsToggled="{Binding RequireApproval}" />
+                        </Grid>
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsCreateMode, Converter={StaticResource InvertBool}}">
+                    <VerticalStackLayout Spacing="12">
+                        <Label Text="Join Room via Key or QR" Style="{DynamicResource SectionHeadingLabel}" />
+                        <Entry Text="{Binding RoomKey}" Placeholder="KEY-XXXXXX" FontFamily="JetBrainsMonoBold" />
+                        <Entry Text="{Binding Password}" IsPassword="True" Placeholder="Room Password" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Label Text="{Binding ErrorText}" TextColor="{DynamicResource DangerColor}" IsVisible="{Binding HasError}" />
+                <Button Text="Continue" Style="{DynamicResource PrimaryButton}" Command="{Binding SubmitCommand}" />
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

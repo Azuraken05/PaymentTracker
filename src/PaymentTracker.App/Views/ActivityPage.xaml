@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:models="clr-namespace:PaymentTracker.Core.Models;assembly=PaymentTracker.Core"
+             xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
+             x:Class="PaymentTracker.App.Views.ActivityPage"
+             Title="Activity">
+    <ContentPage.Resources>
+        <conv:UtcTicksToDateTimeConverter x:Key="TicksToDate" />
+    </ContentPage.Resources>
+    <Grid RowDefinitions="Auto,*">
+        <VerticalStackLayout Padding="16,12,16,8" Spacing="10">
+            <Label Text="Audit Trail" Style="{DynamicResource PageTitleLabel}" />
+
+            <Border Style="{DynamicResource LedgerCard}" Padding="10,4">
+                <SearchBar Placeholder="Search logs, receipt #, or officer..." Text="{Binding SearchQuery}" />
+            </Border>
+
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <CollectionView ItemsSource="{Binding CategoryFilters}" HeightRequest="42" ItemsLayout="HorizontalList">
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <Button Text="{Binding .}"
+                                    Style="{DynamicResource SecondaryButton}"
+                                    HeightRequest="36"
+                                    Margin="0,0,6,0"
+                                    Command="{Binding Source={RelativeSource AncestorType={x:Type vm:ActivityViewModel}}, Path=SetCategoryFilterCommand}"
+                                    CommandParameter="{Binding .}" />
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+                <Picker Grid.Column="1" WidthRequest="140" ItemsSource="{Binding MemberFilters}" SelectedItem="{Binding SelectedMemberFilter}" />
+            </Grid>
+        </VerticalStackLayout>
+
+        <CollectionView Grid.Row="1" ItemsSource="{Binding FilteredLogs}" Margin="16,0,16,16">
+            <CollectionView.ItemsLayout>
+                <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+            </CollectionView.ItemsLayout>
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="models:AuditLog">
+                    <Border Style="{DynamicResource LedgerCard}" Padding="14">
+                        <VerticalStackLayout Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Label Text="{Binding ActionType}" FontFamily="JetBrainsMonoSemiBold" FontSize="12" TextColor="{DynamicResource AccentColor}" />
+                                <Label Grid.Column="1" Text="{Binding CreatedAt, Converter={StaticResource TicksToDate}}" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                            </Grid>
+                            <Label Text="{Binding Details}" FontSize="13" />
+                            <Label Text="{Binding ActorAttribution, StringFormat='By {0}'}" FontSize="12" Style="{DynamicResource MutedLabel}" />
+                        </VerticalStackLayout>
+                    </Border>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+    </Grid>
+</ContentPage>

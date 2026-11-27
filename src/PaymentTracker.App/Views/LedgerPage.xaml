@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.LedgerPage"
+             Title="Ledger">
+    <Grid RowDefinitions="Auto,Auto,*">
+        <VerticalStackLayout Padding="16,12,16,8" Spacing="8">
+            <Grid ColumnDefinitions="*,Auto">
+                <Label Text="{Binding ActiveRoomName}" Style="{DynamicResource PageTitleLabel}" />
+                <Button Grid.Column="1"
+                        Text="New Folder"
+                        Style="{DynamicResource PrimaryButton}"
+                        HeightRequest="40"
+                        IsVisible="{Binding CanCreateFolder}"
+                        Command="{Binding CreateFolderCommand}" />
+            </Grid>
+            <Border Style="{DynamicResource LedgerCard}" Padding="10,4">
+                <SearchBar Placeholder="Search folders..." Text="{Binding SearchQuery}" />
+            </Border>
+        </VerticalStackLayout>
+
+        <Border Grid.Row="1" Margin="16,0,16,8" Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsRoomArchived}" Padding="12">
+            <Label Text="This room is archived (read-only). Existing receipts and exports remain accessible."
+                   TextColor="{DynamicResource WarningColor}"
+                   FontSize="13" />
+        </Border>
+
+        <CollectionView Grid.Row="2" ItemsSource="{Binding FilteredFolders}" Margin="16,0,16,16">
+            <CollectionView.ItemsLayout>
+                <LinearItemsLayout Orientation="Vertical" ItemSpacing="10" />
+            </CollectionView.ItemsLayout>
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="vm:HomeSectionTile">
+                    <Border Style="{DynamicResource LedgerCard}">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:LedgerViewModel}}, Path=OpenFolderCommand}"
+                                                  CommandParameter="{Binding .}" />
+                        </Border.GestureRecognizers>
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <Label Text="{x:Static design:Icons.Folder}" Style="{DynamicResource IconLabel}" FontSize="28" TextColor="{DynamicResource PrimaryColor}" />
+                            <VerticalStackLayout Grid.Column="1" Spacing="4">
+                                <Label Text="{Binding Name}" FontFamily="JakartaBold" FontSize="16" />
+                                <Label Text="{Binding Description}" Style="{DynamicResource MutedLabel}" />
+                                <Label Text="{Binding CountsSummary}" FontSize="12" TextColor="{DynamicResource AccentColor}" />
+                            </VerticalStackLayout>
+                            <Label Grid.Column="2" Text="{x:Static design:Icons.ChevronRight}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource OnSurfaceMutedColor}" />
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+
+        <controls:LoadingOverlay Grid.RowSpan="3" />
+    </Grid>
+</ContentPage>

@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PaymentTracker.App/PaymentTracker.App.csproj" />
+    <Project Path="src/PaymentTracker.Core/PaymentTracker.Core.csproj" />
+    <Project Path="src/PaymentTracker.Data/PaymentTracker.Data.csproj" />
+    <Project Path="src/PaymentTracker.Server/PaymentTracker.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PaymentTracker.Core.Tests/PaymentTracker.Core.Tests.csproj" />
+    <Project Path="tests/PaymentTracker.Server.Tests/PaymentTracker.Server.Tests.csproj" />
+  </Folder>
+</Solution>

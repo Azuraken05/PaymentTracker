@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:models="clr-namespace:PaymentTracker.Core.Models;assembly=PaymentTracker.Core"
+             xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
+             x:Class="PaymentTracker.App.Views.CashCountPage"
+             Title="Cash Count &amp; Turnover">
+    <ContentPage.Resources>
+        <conv:DynamicThemeColorConverter x:Key="DynColor" />
+    </ContentPage.Resources>
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="16" Spacing="14" MaximumWidthRequest="720" HorizontalOptions="Center">
+
+                <Border Style="{DynamicResource HeroCard}" Padding="18">
+                    <Grid ColumnDefinitions="*,*,*">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="EXPECTED" FontSize="11" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.75" />
+                            <Label Text="{Binding ExpectedText}" FontFamily="JetBrainsMonoBold" FontSize="16" TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                        </VerticalStackLayout>
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="COUNTED" FontSize="11" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.75" />
+                            <Label Text="{Binding CountedText}" FontFamily="JetBrainsMonoBold" FontSize="16" TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                        </VerticalStackLayout>
+                        <VerticalStackLayout Grid.Column="2" Spacing="2">
+                            <Label Text="VARIANCE" FontSize="11" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.75" />
+                            <Label Text="{Binding VarianceText}" FontFamily="JetBrainsMonoBold" FontSize="16" TextColor="{Binding VarianceColorKey, Converter={StaticResource DynColor}}" />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
+
+                <CollectionView ItemsSource="{Binding Denominations}" SelectionMode="None">
+                    <CollectionView.ItemsLayout>
+                        <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="vm:DenominationRowViewModel">
+                            <Border Style="{DynamicResource LedgerCard}" Padding="12">
+                                <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+                                    <Label Text="{Binding Label}" FontFamily="JakartaSemiBold" VerticalTextAlignment="Center" />
+                                    <Button Grid.Column="1" Text="-" WidthRequest="38" HeightRequest="38" Style="{DynamicResource SecondaryButton}" Command="{Binding DecrementCommand}" />
+                                    <Label Grid.Column="2" Text="{Binding Quantity}" Style="{DynamicResource MonoLabel}" WidthRequest="32" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
+                                    <Button Grid.Column="3" Text="+" WidthRequest="38" HeightRequest="38" Style="{DynamicResource SecondaryButton}" Command="{Binding IncrementCommand}" />
+                                    <Label Grid.Column="4" Text="{Binding SubtotalText}" Style="{DynamicResource MonoLabel}" WidthRequest="90" HorizontalTextAlignment="End" VerticalTextAlignment="Center" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="10">
+                        <Entry Text="{Binding Note}" Placeholder="Shift or turnover note (optional)" />
+                        <Button Text="{Binding PrimaryActionLabel}" Style="{DynamicResource PrimaryButton}" Command="{Binding SubmitTurnoverCommand}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Label Text="Recent Turnovers &amp; Snapshots" Style="{DynamicResource SectionHeadingLabel}" />
+                <CollectionView ItemsSource="{Binding Turnovers}">
+                    <CollectionView.ItemsLayout>
+                        <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="models:CashTurnover">
+                            <Border Style="{DynamicResource LedgerCard}" Padding="14">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:CashCountViewModel}}, Path=OpenTurnoverCommand}"
+                                                          CommandParameter="{Binding .}" />
+                                </Border.GestureRecognizers>
+                                <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                                    <Label Text="{Binding SlipNo}" Style="{DynamicResource MonoLabel}" />
+                                    <Label Grid.Column="1" Text="{Binding CountedAmount, StringFormat='₱{0:#,##0.00}'}" Style="{DynamicResource MonoLabel}" />
+                                    <Label Grid.Row="1" Text="{Binding CollectorName}" Style="{DynamicResource MutedLabel}" />
+                                    <Label Grid.Row="1" Grid.Column="1" Text="{Binding Status}" FontSize="12" FontFamily="JakartaBold" TextColor="{DynamicResource AccentColor}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:zxing="clr-namespace:ZXing.Net.Maui.Controls;assembly=ZXing.Net.MAUI.Controls"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             x:Class="PaymentTracker.App.Views.TurnoverDetailPage"
+             Title="Turnover Slip">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="600" HorizontalOptions="Center">
+                <Border Style="{DynamicResource LedgerCard}" Padding="20">
+                    <VerticalStackLayout Spacing="10">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="{Binding SlipNo}" Style="{DynamicResource MonoLabel}" FontSize="18" />
+                            <Border Grid.Column="1" Style="{DynamicResource ChipBorder}">
+                                <Label Text="{Binding StatusText}" FontFamily="JakartaBold" FontSize="12" TextColor="{DynamicResource AccentColor}" />
+                            </Border>
+                        </Grid>
+
+                        <Label Text="{Binding CollectorName, StringFormat='Collector: {0}'}" />
+                        <Label Text="{Binding ExpectedText, StringFormat='Expected: {0}'}" Style="{DynamicResource MonoLabel}" />
+                        <Label Text="{Binding CountedText, StringFormat='Counted: {0}'}" Style="{DynamicResource MonoLabel}" />
+                        <Label Text="{Binding VarianceText, StringFormat='Variance: {0}'}" Style="{DynamicResource MonoLabel}" />
+                        <Label Text="{Binding NoteText, StringFormat='Note: {0}'}" Style="{DynamicResource MutedLabel}" />
+
+                        <zxing:BarcodeGeneratorView Value="{Binding QrPayload}"
+                                                    Format="QrCode"
+                                                    WidthRequest="180"
+                                                    HeightRequest="180"
+                                                    ForegroundColor="Black"
+                                                    BackgroundColor="White"
+                                                    HorizontalOptions="Center" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding CanOwnerResolve}">
+                    <VerticalStackLayout Spacing="10">
+                        <Label Text="Owner Verification Count" Style="{DynamicResource SectionHeadingLabel}" />
+                        <Entry Text="{Binding OwnerCountInput}" Keyboard="Numeric" FontFamily="JetBrainsMonoBold" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                            <Button Text="Confirm Turnover" Style="{DynamicResource PrimaryButton}" Command="{Binding ConfirmTurnoverCommand}" />
+                            <Button Grid.Column="1" Text="Dispute" Style="{DynamicResource DangerButton}" Command="{Binding DisputeTurnoverCommand}" />
+                        </Grid>
+                    </VerticalStackLayout>
+                </Border>
+
+                <Button Text="Save Turnover Slip PNG" Style="{DynamicResource SecondaryButton}" Command="{Binding SaveSlipPngCommand}" />
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

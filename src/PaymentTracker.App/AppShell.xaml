@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Shell xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+       xmlns:views="clr-namespace:PaymentTracker.App.Views"
+       xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+       x:Class="PaymentTracker.App.AppShell"
+       FlyoutBehavior="Disabled"
+       Shell.TabBarBackgroundColor="{DynamicResource SurfaceContainerColor}"
+       Shell.TabBarForegroundColor="{DynamicResource PrimaryColor}"
+       Shell.TabBarTitleColor="{DynamicResource PrimaryColor}"
+       Shell.TabBarUnselectedColor="{DynamicResource OnSurfaceMutedColor}"
+       Shell.BackgroundColor="{DynamicResource SurfaceColor}"
+       Shell.ForegroundColor="{DynamicResource OnSurfaceColor}"
+       Shell.TitleColor="{DynamicResource OnSurfaceColor}">
+
+    <Shell.FlyoutHeader>
+        <VerticalStackLayout Padding="20,32,20,16" Spacing="4" BackgroundColor="{DynamicResource HeroSurfaceColor}">
+            <Label Text="{x:Static design:Icons.ReceiptLong}"
+                   FontFamily="MaterialSymbols"
+                   FontSize="28"
+                   TextColor="{DynamicResource OnHeroSurfaceColor}" />
+            <Label Text="QR Payment Tracker"
+                   FontFamily="JakartaBold"
+                   FontSize="18"
+                   TextColor="{DynamicResource OnHeroSurfaceColor}" />
+            <Label Text="Ledger &amp; Treasury"
+                   FontSize="12"
+                   TextColor="{DynamicResource OnHeroSurfaceColor}"
+                   Opacity="0.8" />
+        </VerticalStackLayout>
+    </Shell.FlyoutHeader>
+
+    <TabBar>
+        <ShellContent Title="Home" Route="Home" ContentTemplate="{DataTemplate views:HomePage}">
+            <ShellContent.Icon>
+                <FontImageSource FontFamily="MaterialSymbols" Glyph="{x:Static design:Icons.Home}" Color="{DynamicResource PrimaryColor}" Size="24" />
+            </ShellContent.Icon>
+        </ShellContent>
+        <ShellContent Title="Ledger" Route="Ledger" ContentTemplate="{DataTemplate views:LedgerPage}">
+            <ShellContent.Icon>
+                <FontImageSource FontFamily="MaterialSymbols" Glyph="{x:Static design:Icons.Folder}" Color="{DynamicResource PrimaryColor}" Size="24" />
+            </ShellContent.Icon>
+        </ShellContent>
+        <ShellContent Title="Scan" Route="Scan" ContentTemplate="{DataTemplate views:ScanPage}">
+            <ShellContent.Icon>
+                <FontImageSource FontFamily="MaterialSymbols" Glyph="{x:Static design:Icons.QrCodeScanner}" Color="{DynamicResource AccentColor}" Size="28" />
+            </ShellContent.Icon>
+        </ShellContent>
+        <ShellContent Title="Activity" Route="Activity" ContentTemplate="{DataTemplate views:ActivityPage}">
+            <ShellContent.Icon>
+                <FontImageSource FontFamily="MaterialSymbols" Glyph="{x:Static design:Icons.History}" Color="{DynamicResource PrimaryColor}" Size="24" />
+            </ShellContent.Icon>
+        </ShellContent>
+        <ShellContent Title="Me" Route="Me" ContentTemplate="{DataTemplate views:MePage}">
+            <ShellContent.Icon>
+                <FontImageSource FontFamily="MaterialSymbols" Glyph="{x:Static design:Icons.Person}" Color="{DynamicResource PrimaryColor}" Size="24" />
+            </ShellContent.Icon>
+        </ShellContent>
+    </TabBar>
+
+</Shell>

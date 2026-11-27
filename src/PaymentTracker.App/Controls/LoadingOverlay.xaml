@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Grid xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+      xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+      x:Class="PaymentTracker.App.Controls.LoadingOverlay"
+      IsVisible="{Binding IsBusy}"
+      BackgroundColor="#800F172A"
+      InputTransparent="False"
+      ZIndex="999">
+    <Border Style="{DynamicResource LedgerCard}"
+            HorizontalOptions="Center"
+            VerticalOptions="Center"
+            WidthRequest="280"
+            Padding="24">
+        <VerticalStackLayout Spacing="12" HorizontalOptions="Center">
+            <ActivityIndicator IsRunning="{Binding IsBusy}"
+                               Color="{DynamicResource AccentColor}"
+                               WidthRequest="36"
+                               HeightRequest="36" />
+            <Label Text="{Binding BusyMessage}"
+                   FontFamily="JakartaSemiBold"
+                   FontSize="15"
+                   HorizontalTextAlignment="Center" />
+            <Label Text="{Binding BusySubmessage}"
+                   Style="{DynamicResource MutedLabel}"
+                   IsVisible="{Binding HasBusySubmessage}"
+                   HorizontalTextAlignment="Center" />
+        </VerticalStackLayout>
+    </Border>
+</Grid>

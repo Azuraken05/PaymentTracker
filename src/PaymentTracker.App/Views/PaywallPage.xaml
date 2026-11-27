@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.PaywallPage"
+             Title="Plans &amp; Upgrades">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="680" HorizontalOptions="Center">
+
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsTestBilling}" Stroke="{DynamicResource WarningColor}">
+                    <Label Text="TEST PURCHASE MODE (DEBUG BUILD ONLY)" FontFamily="JakartaBold" TextColor="{DynamicResource WarningColor}" HorizontalTextAlignment="Center" />
+                </Border>
+
+                <Border Style="{DynamicResource HeroCard}">
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="YOUR CURRENT PLAN" FontSize="11" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.75" />
+                        <Label Text="{Binding CurrentPlanText}" FontFamily="JakartaBold" FontSize="22" TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsGuest}">
+                    <VerticalStackLayout Spacing="10">
+                        <Label Text="Create a Free Cloud Account First" Style="{DynamicResource SectionHeadingLabel}" />
+                        <Label Text="Your Guest data migrates safely into your new cloud room." Style="{DynamicResource MutedLabel}" />
+                        <Button Text="Create Free Account &amp; Keep Data" Style="{DynamicResource AccentButton}" Command="{Binding CreateFreeAccountCommand}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Comparison Table -->
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="Guest vs. Free vs. Pro" Style="{DynamicResource SectionHeadingLabel}" />
+                        <Label Text="• Guest: 1 local workspace, self cash count, 3 palettes" Style="{DynamicResource MutedLabel}" />
+                        <Label Text="• Free Cloud: 2 active rooms, Owner + 2 members, Cash Turnovers" Style="{DynamicResource MutedLabel}" />
+                        <Label Text="• Pro: Unlimited rooms &amp; members, Excel (.xlsx) export, custom receipt prefix/footer, all 7 themes + custom accent, zero ads" FontSize="13" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{DynamicResource LedgerCard}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="Room Pro Pass" FontFamily="JakartaBold" FontSize="16" />
+                            <Label Text="Unlocks Pro for every officer in the active room" Style="{DynamicResource MutedLabel}" FontSize="12" />
+                        </VerticalStackLayout>
+                        <Button Grid.Column="1" Text="{Binding RoomProPriceText}" Style="{DynamicResource PrimaryButton}" Command="{Binding PurchaseRoomProCommand}" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{DynamicResource LedgerCard}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="Pro Monthly" FontFamily="JakartaBold" FontSize="16" />
+                            <Label Text="Applies to every room you own + all themes" Style="{DynamicResource MutedLabel}" FontSize="12" />
+                        </VerticalStackLayout>
+                        <Button Grid.Column="1" Text="{Binding ProMonthlyPriceText}" Style="{DynamicResource AccentButton}" Command="{Binding PurchaseProMonthlyCommand}" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{DynamicResource LedgerCard}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="Remove Ads" FontFamily="JakartaBold" FontSize="16" />
+                            <Label Text="Removes the Home banner ad permanently" Style="{DynamicResource MutedLabel}" FontSize="12" />
+                        </VerticalStackLayout>
+                        <Button Grid.Column="1" Text="{Binding RemoveAdsPriceText}" Style="{DynamicResource SecondaryButton}" Command="{Binding PurchaseRemoveAdsCommand}" />
+                    </Grid>
+                </Border>
+
+                <Button Text="Restore Purchases" Style="{DynamicResource SecondaryButton}" Command="{Binding RestorePurchasesCommand}" />
+                <Label Text="Store purchases are processed via Google Play, Apple App Store, or Microsoft Store. Campus/Org Licenses are provisioned by your administrator."
+                       Style="{DynamicResource MutedLabel}"
+                       FontSize="12"
+                       HorizontalTextAlignment="Center" />
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

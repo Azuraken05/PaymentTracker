@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:models="clr-namespace:PaymentTracker.Core.Models;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.NewPaymentPage"
+             Title="New Payment">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="720" HorizontalOptions="Center">
+                <Label Text="{Binding SectionName, StringFormat='Folder: {0}'}" FontFamily="JakartaSemiBold" TextColor="{DynamicResource AccentColor}" />
+
+                <!-- Inline Duplicate Warning -->
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding HasDuplicateBanner}" Stroke="{DynamicResource WarningColor}">
+                    <Label Text="{Binding DuplicateBannerText}" TextColor="{DynamicResource WarningColor}" FontFamily="JakartaSemiBold" />
+                </Border>
+
+                <!-- Quick Roster Strip -->
+                <CollectionView ItemsSource="{Binding RosterMatches}" HeightRequest="46" ItemsLayout="HorizontalList">
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="models:RosterStudent">
+                            <Border Style="{DynamicResource ChipBorder}" Margin="0,0,8,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:NewPaymentViewModel}}, Path=SelectRosterStudentCommand}"
+                                                          CommandParameter="{Binding .}" />
+                                </Border.GestureRecognizers>
+                                <Label Text="{Binding FullName}" FontSize="12" VerticalTextAlignment="Center" />
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="12">
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                            <VerticalStackLayout Spacing="4">
+                                <Label Text="First Name" Style="{DynamicResource MutedLabel}" />
+                                <Entry Text="{Binding FirstName}" Placeholder="Juan" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="1" Spacing="4">
+                                <Label Text="Last Name" Style="{DynamicResource MutedLabel}" />
+                                <Entry Text="{Binding LastName}" Placeholder="Dela Cruz" />
+                            </VerticalStackLayout>
+                        </Grid>
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Student Number (Optional)" Style="{DynamicResource MutedLabel}" />
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                <Border Style="{DynamicResource ChipBorder}" VerticalOptions="Center">
+                                    <Label Text="02000" FontFamily="JetBrainsMonoBold" />
+                                </Border>
+                                <Entry Grid.Column="1" Text="{Binding StudentNumberSuffix}" Keyboard="Numeric" MaxLength="11" Placeholder="6 digits (e.g., 123456)" FontFamily="JetBrainsMonoRegular" />
+                            </Grid>
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Purpose / Fee Label" Style="{DynamicResource MutedLabel}" />
+                            <Entry Text="{Binding Purpose}" Placeholder="e.g., Semester Org Fee" />
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Amount (PHP)" Style="{DynamicResource MutedLabel}" />
+                            <Entry Text="{Binding AmountText}" Keyboard="Numeric" Placeholder="0.00" FontFamily="JetBrainsMonoBold" FontSize="20" />
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Payment Mode Chips -->
+                <Border Style="{DynamicResource LedgerCard}">
+                    <VerticalStackLayout Spacing="12">
+                        <Label Text="Payment Mode" Style="{DynamicResource SectionHeadingLabel}" />
+                        <FlexLayout Wrap="Wrap" JustifyContent="Start" BindableLayout.ItemsSource="{Binding EnabledModes}">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Button Text="{Binding .}"
+                                            Style="{DynamicResource SecondaryButton}"
+                                            HeightRequest="38"
+                                            Margin="0,0,8,8"
+                                            Command="{Binding Source={RelativeSource AncestorType={x:Type vm:NewPaymentViewModel}}, Path=SelectPaymentModeCommand}"
+                                            CommandParameter="{Binding .}" />
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </FlexLayout>
+
+                        <Entry Text="{Binding CustomProviderName}"
+                               IsVisible="{Binding IsOtherOnlineMode}"
+                               Placeholder="Custom e-wallet / bank name" />
+
+                        <Label Text="{Binding SelectedMode, StringFormat='Selected: {0}'}" FontFamily="JakartaSemiBold" TextColor="{DynamicResource AccentColor}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Online Verification Card -->
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsOnlineMode}">
+                    <VerticalStackLayout Spacing="12">
+                        <Label Text="Online Payment Verification" Style="{DynamicResource SectionHeadingLabel}" />
+                        <Label Text="Enter a Reference/Transaction ID or attach a Proof Image (or both)." Style="{DynamicResource MutedLabel}" />
+                        <Entry Text="{Binding ReferenceNumber}" Placeholder="Reference / Transaction ID" FontFamily="JetBrainsMonoRegular" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                            <Button Text="Pick Photo" Style="{DynamicResource SecondaryButton}" Command="{Binding PickProofFromGalleryCommand}" />
+                            <Button Grid.Column="1" Text="Take Photo" Style="{DynamicResource SecondaryButton}" Command="{Binding CaptureProofCameraCommand}" />
+                        </Grid>
+                        <Image Source="{Binding LocalProofPath}" IsVisible="{Binding HasProofImage}" HeightRequest="180" Aspect="AspectFit" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Label Text="{Binding ErrorText}" TextColor="{DynamicResource DangerColor}" IsVisible="{Binding HasError}" />
+
+                <Button Text="Issue Signed QR Receipt" Style="{DynamicResource PrimaryButton}" Command="{Binding SavePaymentCommand}" />
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

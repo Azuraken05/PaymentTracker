@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.ThemeSettingsPage"
+             Title="Appearance">
+    <ContentPage.Resources>
+        <conv:HexStringToColorConverter x:Key="HexToColor" />
+    </ContentPage.Resources>
+    <ScrollView>
+        <VerticalStackLayout Padding="16" Spacing="16" MaximumWidthRequest="720" HorizontalOptions="Center">
+
+            <!-- Live Preview Card -->
+            <Border Style="{DynamicResource HeroCard}" Padding="16">
+                <VerticalStackLayout Spacing="10">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label Text="Live Ledger Preview" FontFamily="JakartaBold" TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                        <Border Grid.Column="1" BackgroundColor="{DynamicResource AccentColor}" StrokeThickness="0" StrokeShape="RoundRectangle 99" Padding="10,4">
+                            <Label Text="PAID" FontSize="11" FontFamily="JakartaBold" TextColor="{DynamicResource OnAccentColor}" />
+                        </Border>
+                    </Grid>
+                    <Label Text="₱1,250.00" FontFamily="JetBrainsMonoBold" FontSize="24" TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                    <Border Style="{DynamicResource LedgerCard}" Padding="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="RCP-20261127-A1B2C3" Style="{DynamicResource MonoLabel}" FontSize="12" VerticalTextAlignment="Center" />
+                            <Button Grid.Column="1" Text="Sample" Style="{DynamicResource PrimaryButton}" HeightRequest="34" FontSize="12" />
+                        </Grid>
+                    </Border>
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- Mode Selector -->
+            <Border Style="{DynamicResource LedgerCard}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="Theme Mode" Style="{DynamicResource SectionHeadingLabel}" />
+                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                        <Button Text="System" Style="{DynamicResource SecondaryButton}" Command="{Binding SetModeCommand}" CommandParameter="System" />
+                        <Button Grid.Column="1" Text="Light" Style="{DynamicResource SecondaryButton}" Command="{Binding SetModeCommand}" CommandParameter="Light" />
+                        <Button Grid.Column="2" Text="Dark" Style="{DynamicResource SecondaryButton}" Command="{Binding SetModeCommand}" CommandParameter="Dark" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label Text="AMOLED Pure Black (Dark Mode)" VerticalTextAlignment="Center" />
+                        <Switch Grid.Column="1" IsToggled="{Binding IsAmoledBlack}" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- Palettes -->
+            <Label Text="Palettes" Style="{DynamicResource SectionHeadingLabel}" />
+            <CollectionView ItemsSource="{Binding Palettes}" SelectionMode="None">
+                <CollectionView.ItemsLayout>
+                    <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                </CollectionView.ItemsLayout>
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PaletteChoiceItem">
+                        <Border Style="{DynamicResource LedgerCard}" Padding="14">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:ThemeSettingsViewModel}}, Path=SelectPaletteCommand}"
+                                                      CommandParameter="{Binding .}" />
+                            </Border.GestureRecognizers>
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                                <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                                    <BoxView WidthRequest="18" HeightRequest="18" CornerRadius="9" Color="{Binding PrimaryHex, Converter={StaticResource HexToColor}}" />
+                                    <BoxView WidthRequest="18" HeightRequest="18" CornerRadius="9" Color="{Binding AccentHex, Converter={StaticResource HexToColor}}" />
+                                </HorizontalStackLayout>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                    <Label Text="{Binding Name}" FontFamily="JakartaBold" />
+                                    <Label Text="{Binding Description}" Style="{DynamicResource MutedLabel}" FontSize="12" />
+                                </VerticalStackLayout>
+                                <Border Grid.Column="2" Style="{DynamicResource ChipBorder}" IsVisible="{Binding IsProOnly}" VerticalOptions="Center">
+                                    <Label Text="PRO" FontSize="11" FontFamily="JakartaBold" TextColor="{DynamicResource WarningColor}" />
+                                </Border>
+                                <Label Grid.Column="3" Text="{x:Static design:Icons.CheckCircle}" Style="{DynamicResource IconLabel}" IsVisible="{Binding IsSelected}" TextColor="{DynamicResource AccentColor}" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+
+            <!-- Custom Accent Swatches -->
+            <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding HasProAccess}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="Custom Accent Picker (Pro)" Style="{DynamicResource SectionHeadingLabel}" />
+                    <HorizontalStackLayout Spacing="10" BindableLayout.ItemsSource="{Binding PresetAccents}">
+                        <BindableLayout.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Border WidthRequest="36" HeightRequest="36" StrokeShape="RoundRectangle 18" BackgroundColor="{Binding ., Converter={StaticResource HexToColor}}">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:ThemeSettingsViewModel}}, Path=SelectCustomAccentCommand}"
+                                                              CommandParameter="{Binding .}" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                            </DataTemplate>
+                        </BindableLayout.ItemTemplate>
+                    </HorizontalStackLayout>
+                </VerticalStackLayout>
+            </Border>
+
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

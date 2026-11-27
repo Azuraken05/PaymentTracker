@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:zxing="clr-namespace:ZXing.Net.Maui.Controls;assembly=ZXing.Net.MAUI.Controls"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
+             x:Class="PaymentTracker.App.Views.ScanPage"
+             Title="QR Verifier">
+    <ContentPage.Resources>
+        <conv:DynamicThemeColorConverter x:Key="DynColor" />
+    </ContentPage.Resources>
+    <Grid RowDefinitions="*,Auto">
+        <!-- Camera Preview + Rounded Viewfinder -->
+        <Grid>
+            <zxing:CameraBarcodeReaderView x:Name="BarcodeScanner"
+                                           IsDetecting="{Binding IsScanning}"
+                                           BarcodesDetected="OnBarcodesDetected" />
+            <Border Stroke="{DynamicResource AccentColor}"
+                    StrokeThickness="3"
+                    StrokeShape="RoundRectangle 24"
+                    WidthRequest="260"
+                    HeightRequest="260"
+                    HorizontalOptions="Center"
+                    VerticalOptions="Center"
+                    BackgroundColor="Transparent"
+                    InputTransparent="True" />
+        </Grid>
+
+        <!-- Bottom Controls + Verdict Sheet -->
+        <VerticalStackLayout Grid.Row="1" Padding="16" Spacing="12" BackgroundColor="{DynamicResource SurfaceColor}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Entry Text="{Binding ManualQrInput}" Placeholder="Or paste receipt QR payload (RCP-...|sig)" FontFamily="JetBrainsMonoRegular" />
+                <Button Grid.Column="1" Text="Verify" Style="{DynamicResource SecondaryButton}" Command="{Binding VerifyManualInputCommand}" />
+            </Grid>
+
+            <Button Text="Pick QR Image from Gallery" Style="{DynamicResource SecondaryButton}" Command="{Binding PickFromGalleryCommand}" />
+
+            <Border Style="{DynamicResource LedgerCard}"
+                    IsVisible="{Binding HasResult}"
+                    Stroke="{Binding VerdictColorKey, Converter={StaticResource DynColor}}"
+                    StrokeThickness="2">
+                <VerticalStackLayout Spacing="10">
+                    <HorizontalStackLayout Spacing="12">
+                        <Label Text="{Binding VerdictIcon}"
+                               FontFamily="MaterialSymbols"
+                               FontSize="32"
+                               TextColor="{Binding VerdictColorKey, Converter={StaticResource DynColor}}"
+                               VerticalTextAlignment="Center" />
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="{Binding VerdictTitle}"
+                                   FontFamily="JakartaBold"
+                                   FontSize="17"
+                                   TextColor="{Binding VerdictColorKey, Converter={StaticResource DynColor}}" />
+                            <Label Text="{Binding VerdictSubtitle}" FontSize="13" />
+                        </VerticalStackLayout>
+                    </HorizontalStackLayout>
+
+                    <Label Text="{Binding DetailsText}" Style="{DynamicResource MonoLabel}" FontSize="12" />
+
+                    <HorizontalStackLayout Spacing="8">
+                        <Button Text="Open Full Receipt" Style="{DynamicResource PrimaryButton}" IsVisible="{Binding CanOpenMatchedReceipt}" Command="{Binding OpenMatchedReceiptCommand}" />
+                        <Button Text="Join Room" Style="{DynamicResource AccentButton}" IsVisible="{Binding CanJoinScannedRoom}" Command="{Binding OpenJoinWithKeyCommand}" />
+                        <Button Text="Scan Again" Style="{DynamicResource SecondaryButton}" Command="{Binding ScanAgainCommand}" />
+                    </HorizontalStackLayout>
+                </VerticalStackLayout>
+            </Border>
+        </VerticalStackLayout>
+
+        <controls:LoadingOverlay Grid.RowSpan="2" />
+    </Grid>
+</ContentPage>
