@@ -1,5 +1,6 @@
 using PaymentTracker.App.Services;
 using PaymentTracker.App.Views;
+using PaymentTracker.Core.Enums;
 using PaymentTracker.Core.Services;
 using PaymentTracker.Data.Sync;
 
@@ -10,6 +11,7 @@ public partial class App : Application
     private readonly IServiceProvider _services;
     private readonly IThemeService _themeService;
     private readonly ISessionService _session;
+    private readonly CloudOptions _cloudOptions;
     private readonly IAppLockService _appLock;
     private readonly SyncEngine _syncEngine;
     private readonly IRoomRealtimeClient _realtime;
@@ -19,6 +21,7 @@ public partial class App : Application
         IServiceProvider services,
         IThemeService themeService,
         ISessionService session,
+        CloudOptions cloudOptions,
         IAppLockService appLock,
         SyncEngine syncEngine,
         IRoomRealtimeClient realtime)
@@ -28,6 +31,7 @@ public partial class App : Application
         _services = services;
         _themeService = themeService;
         _session = session;
+        _cloudOptions = cloudOptions;
         _appLock = appLock;
         _syncEngine = syncEngine;
         _realtime = realtime;
@@ -79,6 +83,10 @@ public partial class App : Application
         if (!_session.Current.IsAuthenticated || string.IsNullOrWhiteSpace(_session.Current.UserId))
         {
             rootPage = _services.GetRequiredService<WelcomePage>();
+        }
+        else if (_session.Current.Mode == AccountMode.Cloud && _cloudOptions.IsFirebase && !_session.Current.EmailVerified)
+        {
+            rootPage = new NavigationPage(_services.GetRequiredService<EmailVerificationPage>());
         }
         else if (_appLock.IsEnabled)
         {

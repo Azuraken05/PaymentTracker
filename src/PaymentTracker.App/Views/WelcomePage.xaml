@@ -2,32 +2,27 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
              xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
              x:Class="PaymentTracker.App.Views.WelcomePage"
+             x:DataType="vm:WelcomeViewModel"
+             NavigationPage.HasNavigationBar="False"
              Shell.NavBarIsVisible="False">
     <Grid>
         <ScrollView>
             <VerticalStackLayout Padding="24,48,24,32"
-                                 Spacing="24"
-                                 MaximumWidthRequest="540"
+                                 Spacing="20"
+                                 MaximumWidthRequest="520"
                                  HorizontalOptions="Center"
                                  VerticalOptions="Center">
 
                 <!-- App Mark -->
-                <VerticalStackLayout Spacing="12" HorizontalOptions="Center">
-                    <Border BackgroundColor="{DynamicResource HeroSurfaceColor}"
-                            StrokeThickness="0"
-                            StrokeShape="RoundRectangle 22"
-                            WidthRequest="72"
-                            HeightRequest="72"
-                            HorizontalOptions="Center">
-                        <Label Text="{x:Static design:Icons.ReceiptLong}"
-                               FontFamily="MaterialSymbols"
-                               FontSize="36"
-                               TextColor="{DynamicResource AccentColor}"
-                               HorizontalTextAlignment="Center"
-                               VerticalTextAlignment="Center" />
-                    </Border>
+                <VerticalStackLayout Spacing="12" HorizontalOptions="Center" Margin="0,0,0,8">
+                    <Image Source="app_logo.png"
+                           WidthRequest="88"
+                           HeightRequest="88"
+                           Aspect="AspectFit"
+                           HorizontalOptions="Center" />
                     <Label Text="QR Payment Tracker"
                            Style="{DynamicResource PageTitleLabel}"
                            HorizontalTextAlignment="Center" />
@@ -37,11 +32,11 @@
                 </VerticalStackLayout>
 
                 <!-- Choice 1: Guest -->
-                <Border Style="{DynamicResource LedgerCard}" Padding="20">
+                <Border Style="{DynamicResource LedgerCard}" Padding="18">
                     <Border.GestureRecognizers>
                         <TapGestureRecognizer Command="{Binding ContinueAsGuestCommand}" />
                     </Border.GestureRecognizers>
-                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
                         <Border BackgroundColor="{DynamicResource SurfaceColor}"
                                 Stroke="{DynamicResource OutlineColor}"
                                 StrokeThickness="1"
@@ -52,10 +47,10 @@
                                    Style="{DynamicResource IconLabel}"
                                    TextColor="{DynamicResource PrimaryColor}" />
                         </Border>
-                        <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
+                        <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
                             <Label Text="Continue as Guest"
                                    FontFamily="JakartaBold"
-                                   FontSize="17" />
+                                   FontSize="16" />
                             <Label Text="Stored on this device only. No sign-in required."
                                    Style="{DynamicResource MutedLabel}" />
                         </VerticalStackLayout>
@@ -67,11 +62,11 @@
                 </Border>
 
                 <!-- Choice 2: Cloud Account -->
-                <Border Style="{DynamicResource HeroCard}" Padding="20">
+                <Border Style="{DynamicResource HeroCard}" Padding="18">
                     <Border.GestureRecognizers>
                         <TapGestureRecognizer Command="{Binding GoToSignInCommand}" />
                     </Border.GestureRecognizers>
-                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
                         <Border BackgroundColor="{DynamicResource AccentColor}"
                                 StrokeThickness="0"
                                 StrokeShape="RoundRectangle 14"
@@ -81,12 +76,12 @@
                                    Style="{DynamicResource IconLabel}"
                                    TextColor="{DynamicResource OnAccentColor}" />
                         </Border>
-                        <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
+                        <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
                             <Label Text="Sign in / Create account"
                                    FontFamily="JakartaBold"
-                                   FontSize="17"
+                                   FontSize="16"
                                    TextColor="{DynamicResource OnHeroSurfaceColor}" />
-                            <Label Text="Back up, sync across devices, and invite officers."
+                            <Label Text="Back up, upload proofs, and verify your officer identity."
                                    FontSize="13"
                                    TextColor="{DynamicResource OnHeroSurfaceColor}"
                                    Opacity="0.85" />

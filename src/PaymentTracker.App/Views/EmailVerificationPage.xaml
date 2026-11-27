@@ -2,23 +2,57 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
              xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
              x:Class="PaymentTracker.App.Views.EmailVerificationPage"
-             Title="Verify Email">
+             x:DataType="vm:EmailVerificationViewModel"
+             NavigationPage.HasNavigationBar="False"
+             Shell.NavBarIsVisible="False">
     <Grid>
         <ScrollView>
-            <VerticalStackLayout Padding="24" Spacing="16" MaximumWidthRequest="520" HorizontalOptions="Center">
-                <Label Text="{x:Static design:Icons.Mail}" FontFamily="MaterialSymbols" FontSize="40" TextColor="{DynamicResource PrimaryColor}" />
-                <Label Text="Verify your email" Style="{DynamicResource PageTitleLabel}" />
-                <Label Text="{Binding Email, StringFormat='Enter the 6-digit verification code sent to {0}.'}" Style="{DynamicResource MutedLabel}" />
-                <Label Text="Simulated cloud test code: 123456" IsVisible="{Binding IsSimulated}" TextColor="{DynamicResource AccentColor}" />
+            <VerticalStackLayout Padding="20,24,20,32" Spacing="18" MaximumWidthRequest="480" HorizontalOptions="Center">
+                <Button Text="{x:Static design:Icons.ArrowBack}"
+                        Style="{DynamicResource IconNavButton}"
+                        HorizontalOptions="Start"
+                        Command="{Binding NavigateBackCommand}" />
 
-                <Border Style="{DynamicResource LedgerCard}">
-                    <VerticalStackLayout Spacing="12">
-                        <Entry Text="{Binding Code}" Keyboard="Numeric" Placeholder="123456" FontFamily="JetBrainsMonoSemiBold" />
-                        <Label Text="{Binding StatusMessage}" TextColor="{DynamicResource DangerColor}" />
-                        <Button Text="Verify Email" Style="{DynamicResource PrimaryButton}" Command="{Binding VerifyCommand}" />
-                        <Button Text="Verify Later" Style="{DynamicResource SecondaryButton}" Command="{Binding SkipForNowCommand}" />
+                <Border BackgroundColor="{DynamicResource HeroSurfaceColor}"
+                        StrokeThickness="0"
+                        StrokeShape="RoundRectangle 16"
+                        WidthRequest="56"
+                        HeightRequest="56"
+                        HorizontalOptions="Start">
+                    <Label Text="{x:Static design:Icons.Mail}"
+                           FontFamily="MaterialSymbols"
+                           FontSize="28"
+                           TextColor="{DynamicResource AccentColor}"
+                           HorizontalTextAlignment="Center"
+                           VerticalTextAlignment="Center" />
+                </Border>
+
+                <Label Text="Verify your email" Style="{DynamicResource PageTitleLabel}" />
+                <Label Text="{Binding InstructionText}" Style="{DynamicResource MutedLabel}" />
+                <Label Text="Simulated cloud test code: 123456" IsVisible="{Binding IsSimulated}" TextColor="{DynamicResource AccentColor}" FontFamily="JakartaSemiBold" />
+
+                <Border Style="{DynamicResource LedgerCard}" Padding="20">
+                    <VerticalStackLayout Spacing="14">
+                        <Border Style="{DynamicResource InputFieldBorder}" IsVisible="{Binding ShowCodeEntry}">
+                            <Entry Text="{Binding Code}" Keyboard="Numeric" Placeholder="123456" FontFamily="JetBrainsMonoSemiBold" />
+                        </Border>
+                        <Label Text="{Binding StatusMessage}" TextColor="{DynamicResource AccentColor}" FontSize="13" />
+                        <Button Text="{Binding VerifyButtonText}" Style="{DynamicResource PrimaryButton}" Command="{Binding VerifyCommand}" />
+                        <Button Text="Resend Verification Email"
+                                Style="{DynamicResource SecondaryButton}"
+                                IsVisible="{Binding IsFirebaseMode}"
+                                Command="{Binding ResendEmailCommand}" />
+                        <Button Text="Use a Different Email / Sign Out"
+                                Style="{DynamicResource GhostLinkButton}"
+                                IsVisible="{Binding IsFirebaseMode}"
+                                Command="{Binding NavigateBackCommand}" />
+                        <Button Text="Verify Later"
+                                Style="{DynamicResource GhostLinkButton}"
+                                IsVisible="{Binding CanSkipVerification}"
+                                Command="{Binding SkipForNowCommand}" />
                     </VerticalStackLayout>
                 </Border>
             </VerticalStackLayout>

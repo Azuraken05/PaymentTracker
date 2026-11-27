@@ -36,6 +36,10 @@ public sealed class SqliteWorkspaceStore : ILocalWorkspaceStore, IDisposable
 
                 using (var syncConn = new SQLiteConnection(_dbPath))
                 {
+                    syncConn.ExecuteScalar<string>("PRAGMA journal_mode = WAL;");
+                    syncConn.Execute("PRAGMA synchronous = NORMAL;");
+                    syncConn.Execute("PRAGMA temp_store = MEMORY;");
+                    syncConn.Execute("PRAGMA cache_size = -4000;");
                     DatabaseMigrationRunner.MigrateToLatest(syncConn);
                 }
 
@@ -81,15 +85,18 @@ public sealed class SqliteWorkspaceStore : ILocalWorkspaceStore, IDisposable
     public async Task DeleteRoomDataLocallyAsync(string roomId)
     {
         var db = await GetDbAsync();
-        await db.ExecuteAsync("DELETE FROM \"SyncOutbox\" WHERE \"RoomId\" = ?", roomId);
-        await db.ExecuteAsync("DELETE FROM \"AuditLogs\" WHERE \"RoomId\" = ?", roomId);
-        await db.ExecuteAsync("DELETE FROM \"CashTurnovers\" WHERE \"RoomId\" = ?", roomId);
-        await db.ExecuteAsync("DELETE FROM \"RosterStudents\" WHERE \"RoomId\" = ?", roomId);
-        await db.ExecuteAsync("DELETE FROM \"Expenses\" WHERE \"RoomId\" = ?", roomId);
-        await db.ExecuteAsync("DELETE FROM \"Payments\" WHERE \"RoomId\" = ?", roomId);
-        await db.ExecuteAsync("DELETE FROM \"Sections\" WHERE \"RoomId\" = ?", roomId);
-        await db.ExecuteAsync("DELETE FROM \"RoomMembers\" WHERE \"RoomId\" = ?", roomId);
-        await db.ExecuteAsync("DELETE FROM \"Rooms\" WHERE \"Id\" = ?", roomId);
+        await db.RunInTransactionAsync(tran =>
+        {
+            tran.Execute("DELETE FROM \"SyncOutbox\" WHERE \"RoomId\" = ?", roomId);
+            tran.Execute("DELETE FROM \"AuditLogs\" WHERE \"RoomId\" = ?", roomId);
+            tran.Execute("DELETE FROM \"CashTurnovers\" WHERE \"RoomId\" = ?", roomId);
+            tran.Execute("DELETE FROM \"RosterStudents\" WHERE \"RoomId\" = ?", roomId);
+            tran.Execute("DELETE FROM \"Expenses\" WHERE \"RoomId\" = ?", roomId);
+            tran.Execute("DELETE FROM \"Payments\" WHERE \"RoomId\" = ?", roomId);
+            tran.Execute("DELETE FROM \"Sections\" WHERE \"RoomId\" = ?", roomId);
+            tran.Execute("DELETE FROM \"RoomMembers\" WHERE \"RoomId\" = ?", roomId);
+            tran.Execute("DELETE FROM \"Rooms\" WHERE \"Id\" = ?", roomId);
+        });
     }
 
     public async Task<IReadOnlyList<RoomMember>> GetMembersAsync(string roomId)

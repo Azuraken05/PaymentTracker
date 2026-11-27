@@ -62,6 +62,9 @@ public sealed class HttpCloudApi : ICloudApi
         return resp.IsSuccessStatusCode;
     }
 
+    public Task<bool> ResendVerificationEmailAsync(CancellationToken ct = default) =>
+        Task.FromResult(true);
+
     public async Task<bool> ForgotPasswordAsync(string email, CancellationToken ct = default)
     {
         var resp = await _http.PostAsJsonAsync(BuildUri("auth/forgot-password"), new { email }, ct);
@@ -231,6 +234,14 @@ public sealed class HttpCloudApi : ICloudApi
         req.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
         var resp = await _http.SendAsync(req, ct);
         return resp.IsSuccessStatusCode;
+    }
+
+    public async Task<string?> UploadProofAsync(string roomId, string fileName, Stream content, string contentType, CancellationToken ct = default)
+    {
+        var upload = await RequestUploadUrlAsync(roomId, fileName, contentType, ct);
+        return await UploadMediaAsync(upload.UploadUrl, content, contentType, ct)
+            ? upload.PublicUrl
+            : null;
     }
 
     public async Task<BillingVerifyResult> VerifyPurchaseAsync(BillingVerifyRequest request, CancellationToken ct = default)

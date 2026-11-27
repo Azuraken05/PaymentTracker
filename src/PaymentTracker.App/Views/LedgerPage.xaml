@@ -17,7 +17,7 @@
                         IsVisible="{Binding CanCreateFolder}"
                         Command="{Binding CreateFolderCommand}" />
             </Grid>
-            <Border Style="{DynamicResource LedgerCard}" Padding="10,4">
+            <Border Style="{DynamicResource InputFieldBorder}" Padding="8,0">
                 <SearchBar Placeholder="Search folders..." Text="{Binding SearchQuery}" />
             </Border>
         </VerticalStackLayout>

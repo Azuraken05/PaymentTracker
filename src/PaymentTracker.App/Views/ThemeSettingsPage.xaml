@@ -8,6 +8,7 @@
              Title="Appearance">
     <ContentPage.Resources>
         <conv:HexStringToColorConverter x:Key="HexToColor" />
+        <conv:InvertedBoolConverter x:Key="InvertBool" />
     </ContentPage.Resources>
     <ScrollView>
         <VerticalStackLayout Padding="16" Spacing="16" MaximumWidthRequest="720" HorizontalOptions="Center">
@@ -33,13 +34,18 @@
 
             <!-- Mode Selector -->
             <Border Style="{DynamicResource LedgerCard}">
-                <VerticalStackLayout Spacing="10">
+                <VerticalStackLayout Spacing="12">
                     <Label Text="Theme Mode" Style="{DynamicResource SectionHeadingLabel}" />
-                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
-                        <Button Text="System" Style="{DynamicResource SecondaryButton}" Command="{Binding SetModeCommand}" CommandParameter="System" />
-                        <Button Grid.Column="1" Text="Light" Style="{DynamicResource SecondaryButton}" Command="{Binding SetModeCommand}" CommandParameter="Light" />
-                        <Button Grid.Column="2" Text="Dark" Style="{DynamicResource SecondaryButton}" Command="{Binding SetModeCommand}" CommandParameter="Dark" />
-                    </Grid>
+                    <Border Style="{DynamicResource SegmentedTrackBorder}">
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="4">
+                            <Button Text="System" Style="{DynamicResource SegmentActiveButton}" IsVisible="{Binding IsSystemMode}" Command="{Binding SetModeCommand}" CommandParameter="System" />
+                            <Button Text="System" Style="{DynamicResource SegmentInactiveButton}" IsVisible="{Binding IsSystemMode, Converter={StaticResource InvertBool}}" Command="{Binding SetModeCommand}" CommandParameter="System" />
+                            <Button Grid.Column="1" Text="Light" Style="{DynamicResource SegmentActiveButton}" IsVisible="{Binding IsLightMode}" Command="{Binding SetModeCommand}" CommandParameter="Light" />
+                            <Button Grid.Column="1" Text="Light" Style="{DynamicResource SegmentInactiveButton}" IsVisible="{Binding IsLightMode, Converter={StaticResource InvertBool}}" Command="{Binding SetModeCommand}" CommandParameter="Light" />
+                            <Button Grid.Column="2" Text="Dark" Style="{DynamicResource SegmentActiveButton}" IsVisible="{Binding IsDarkMode}" Command="{Binding SetModeCommand}" CommandParameter="Dark" />
+                            <Button Grid.Column="2" Text="Dark" Style="{DynamicResource SegmentInactiveButton}" IsVisible="{Binding IsDarkMode, Converter={StaticResource InvertBool}}" Command="{Binding SetModeCommand}" CommandParameter="Dark" />
+                        </Grid>
+                    </Border>
                     <Grid ColumnDefinitions="*,Auto">
                         <Label Text="AMOLED Pure Black (Dark Mode)" VerticalTextAlignment="Center" />
                         <Switch Grid.Column="1" IsToggled="{Binding IsAmoledBlack}" />

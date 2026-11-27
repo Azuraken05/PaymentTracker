@@ -199,6 +199,8 @@ public sealed class SimulatedCloudApi : ICloudApi
         return true;
     }
 
+    public Task<bool> ResendVerificationEmailAsync(CancellationToken ct = default) => Task.FromResult(true);
+
     public Task<bool> ForgotPasswordAsync(string email, CancellationToken ct = default) => Task.FromResult(true);
 
     public async Task<bool> UpdateProfileAsync(string fullName, CancellationToken ct = default)
@@ -592,6 +594,9 @@ public sealed class SimulatedCloudApi : ICloudApi
 
     public Task<bool> UploadMediaAsync(string uploadUrl, Stream content, string contentType, CancellationToken ct = default) =>
         Task.FromResult(true);
+
+    public Task<string?> UploadProofAsync(string roomId, string fileName, Stream content, string contentType, CancellationToken ct = default) =>
+        Task.FromResult<string?>($"sim://media/{roomId}/{fileName}");
 
     public async Task<BillingVerifyResult> VerifyPurchaseAsync(BillingVerifyRequest request, CancellationToken ct = default)
     {

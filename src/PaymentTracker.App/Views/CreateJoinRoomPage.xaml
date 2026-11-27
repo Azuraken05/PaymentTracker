@@ -11,14 +11,14 @@
     <Grid>
         <ScrollView>
             <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="600" HorizontalOptions="Center">
-                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsCreateMode}">
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsCreateMode}" Padding="18">
                     <VerticalStackLayout Spacing="12">
                         <Label Text="Create Private Cloud Room" Style="{DynamicResource SectionHeadingLabel}" />
-                        <Entry Text="{Binding RoomName}" Placeholder="Room Name (e.g., CCS Student Council)" />
-                        <Entry Text="{Binding OrgSubtitle}" Placeholder="Organization Subtitle (optional)" />
-                        <Entry Text="{Binding Password}" IsPassword="True" Placeholder="Room Password (min 8 chars)" />
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding RoomName}" Placeholder="Room Name (e.g., CCS Student Council)" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding OrgSubtitle}" Placeholder="Organization Subtitle (optional)" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding Password}" IsPassword="True" Placeholder="Room Password (min 8 chars)" /></Border>
                         <Label Text="{Binding StrengthLabel}" Style="{DynamicResource MutedLabel}" />
-                        <Entry Text="{Binding ConfirmPassword}" IsPassword="True" Placeholder="Confirm Room Password" />
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding ConfirmPassword}" IsPassword="True" Placeholder="Confirm Room Password" /></Border>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="Require Owner Approval for New Joiners" VerticalTextAlignment="Center" />
                             <Switch Grid.Column="1" IsToggled="{Binding RequireApproval}" />
@@ -26,11 +26,11 @@
                     </VerticalStackLayout>
                 </Border>
 
-                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsCreateMode, Converter={StaticResource InvertBool}}">
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding IsCreateMode, Converter={StaticResource InvertBool}}" Padding="18">
                     <VerticalStackLayout Spacing="12">
                         <Label Text="Join Room via Key or QR" Style="{DynamicResource SectionHeadingLabel}" />
-                        <Entry Text="{Binding RoomKey}" Placeholder="KEY-XXXXXX" FontFamily="JetBrainsMonoBold" />
-                        <Entry Text="{Binding Password}" IsPassword="True" Placeholder="Room Password" />
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding RoomKey}" Placeholder="KEY-XXXXXX" FontFamily="JetBrainsMonoBold" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding Password}" IsPassword="True" Placeholder="Room Password" /></Border>
                     </VerticalStackLayout>
                 </Border>
 

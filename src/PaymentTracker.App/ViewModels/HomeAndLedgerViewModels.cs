@@ -25,9 +25,11 @@ public partial class HomeViewModel : BaseViewModel
 
     private readonly ILocalWorkspaceStore _store;
     private readonly ISessionService _session;
+    private readonly ISecretStore _secretStore;
     private readonly LedgerWorkspaceService _workspace;
     private readonly SyncEngine _syncEngine;
     private readonly ICloudApi _cloudApi;
+    private readonly CloudOptions _cloudOptions;
     private readonly IFeatureGate _featureGate;
     private readonly IAdService _adService;
     private readonly IServiceProvider _services;
@@ -55,35 +57,53 @@ public partial class HomeViewModel : BaseViewModel
     public ObservableCollection<HomeSectionTile> Folders { get; } = [];
     public bool HasNoFolders => Folders.Count == 0;
 
+    private bool _use24HourClock;
+    private int _lastClockMinute = -1;
+    private int _lastClockHour = -1;
+    private static readonly string[] TwoDigits = Enumerable.Range(0, 60).Select(i => i.ToString("00", CultureInfo.InvariantCulture)).ToArray();
+
     public HomeViewModel(
         ILocalWorkspaceStore store,
         ISessionService session,
+        ISecretStore secretStore,
         LedgerWorkspaceService workspace,
         SyncEngine syncEngine,
         ICloudApi cloudApi,
+        CloudOptions cloudOptions,
         IFeatureGate featureGate,
         IAdService adService,
         IServiceProvider services)
     {
         _store = store;
         _session = session;
+        _secretStore = secretStore;
         _workspace = workspace;
         _syncEngine = syncEngine;
         _cloudApi = cloudApi;
+        _cloudOptions = cloudOptions;
         _featureGate = featureGate;
         _adService = adService;
         _services = services;
 
+        _use24HourClock = Preferences.Default.Get(KeyUse24HourClock, false);
         _syncEngine.StatusChanged += (_, _) => MainThread.BeginInvokeOnMainThread(UpdateSyncStatusChip);
-        UpdateClockTick();
+        UpdateClockTick(forceFull: true);
     }
 
-    public void UpdateClockTick()
+    public void UpdateClockTick(bool forceFull = false)
     {
         var now = DateTime.Now;
-        var use24 = Preferences.Default.Get(KeyUse24HourClock, false);
-        var firstName = _session.Current.DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Treasurer";
+        ClockSeconds = TwoDigits[now.Second];
 
+        if (!forceFull && now.Minute == _lastClockMinute && now.Hour == _lastClockHour)
+        {
+            return;
+        }
+
+        _lastClockMinute = now.Minute;
+        _lastClockHour = now.Hour;
+
+        var firstName = _session.Current.DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Treasurer";
         var timeGreeting = now.Hour switch
         {
             < 12 => "Good Morning",
@@ -92,7 +112,7 @@ public partial class HomeViewModel : BaseViewModel
         };
         Greeting = $"{timeGreeting}, {firstName}";
 
-        if (use24)
+        if (_use24HourClock)
         {
             ClockMain = now.ToString("HH:mm", CultureInfo.InvariantCulture);
             ShowAmPm = false;
@@ -102,18 +122,17 @@ public partial class HomeViewModel : BaseViewModel
         {
             ClockMain = now.ToString("hh:mm", CultureInfo.InvariantCulture);
             ShowAmPm = true;
-            ClockAmPm = now.ToString("tt", CultureInfo.InvariantCulture).ToUpperInvariant();
+            ClockAmPm = now.Hour < 12 ? "AM" : "PM";
         }
-        ClockSeconds = now.ToString("ss", CultureInfo.InvariantCulture);
         DateText = now.ToString("dddd, MMM dd, yyyy", CultureInfo.InvariantCulture);
     }
 
     [RelayCommand]
     private void ToggleClockFormat()
     {
-        var current = Preferences.Default.Get(KeyUse24HourClock, false);
-        Preferences.Default.Set(KeyUse24HourClock, !current);
-        UpdateClockTick();
+        _use24HourClock = !_use24HourClock;
+        Preferences.Default.Set(KeyUse24HourClock, _use24HourClock);
+        UpdateClockTick(forceFull: true);
     }
 
     [RelayCommand]
@@ -140,7 +159,7 @@ public partial class HomeViewModel : BaseViewModel
 
     public async Task LoadAsync()
     {
-        UpdateClockTick();
+        UpdateClockTick(forceFull: true);
         var isGuest = _session.Current.Mode == AccountMode.Guest;
         ShowGuestBanner = isGuest && !Preferences.Default.Get(KeyGuestBannerDismissed, false);
 #if DEBUG
@@ -161,6 +180,10 @@ public partial class HomeViewModel : BaseViewModel
             if (activeRoom is null && isGuest)
             {
                 activeRoom = await _workspace.EnsureGuestWorkspaceAsync();
+            }
+            else if (activeRoom is null && !isGuest && _cloudOptions.IsFirebase && !string.IsNullOrWhiteSpace(_session.Current.UserId))
+            {
+                activeRoom = await EnsureFirebaseLocalRoomAsync();
             }
             if (activeRoom is not null)
             {
@@ -191,10 +214,15 @@ public partial class HomeViewModel : BaseViewModel
         var overLimit = _featureGate.IsRoomOverLimitReadOnly(_session.Current.Mode, entitlements, activeRoom, allRooms);
         CanWriteInActiveRoom = !activeRoom.IsArchived && role != RoomRole.Auditor && !overLimit;
 
-        var sections = await _store.GetSectionsAsync(activeRoom.Id);
-        var payments = await _store.GetPaymentsByRoomAsync(activeRoom.Id);
-        var expenses = await _store.GetExpensesByRoomAsync(activeRoom.Id);
-        var turnovers = await _store.GetTurnoversByRoomAsync(activeRoom.Id);
+        var sectionsTask = _store.GetSectionsAsync(activeRoom.Id);
+        var paymentsTask = _store.GetPaymentsByRoomAsync(activeRoom.Id);
+        var expensesTask = _store.GetExpensesByRoomAsync(activeRoom.Id);
+        var turnoversTask = _store.GetTurnoversByRoomAsync(activeRoom.Id);
+        await Task.WhenAll(sectionsTask, paymentsTask, expensesTask, turnoversTask);
+        var sections = sectionsTask.Result;
+        var payments = paymentsTask.Result;
+        var expenses = expensesTask.Result;
+        var turnovers = turnoversTask.Result;
 
         var todayLocal = DateTime.Now.Date;
         TodayReceiptCount = payments.Count(p =>
@@ -227,6 +255,45 @@ public partial class HomeViewModel : BaseViewModel
         OnPropertyChanged(nameof(HasNoFolders));
     }
 
+    private async Task<Room> EnsureFirebaseLocalRoomAsync()
+    {
+        var now = DateTime.UtcNow.Ticks;
+        var firstName = _session.Current.DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Treasurer";
+        var salt = RoomSecurityService.GenerateSaltBase64();
+        var hash = RoomSecurityService.HashPasswordPbkdf2(Guid.NewGuid().ToString("N"), salt);
+        var secret = RoomSecurityService.GenerateSigningSecretHex();
+        var room = new Room
+        {
+            Name = $"{firstName}'s Ledger",
+            OrganizationSubtitle = "Firebase Account · Local SQLite",
+            RoomKey = RoomSecurityService.GenerateRoomKey(),
+            PasswordSalt = salt,
+            PasswordHash = hash,
+            OwnerUserId = _session.Current.UserId,
+            OwnerName = _session.Current.DisplayName,
+            IsLocalWorkspace = false,
+            CreatedAt = now,
+            UpdatedAt = now,
+            SyncState = SyncState.Synced
+        };
+        await _secretStore.SetAsync(LedgerWorkspaceService.SecretKeyForRoom(room.Id), secret);
+        await _store.UpsertRoomAsync(room);
+        await _store.UpsertMemberAsync(new RoomMember
+        {
+            RoomId = room.Id,
+            UserId = _session.Current.UserId,
+            UserName = _session.Current.DisplayName,
+            UserEmail = _session.Current.Email,
+            Role = RoomRole.Owner,
+            Status = MemberStatus.Active,
+            JoinedAt = now,
+            CreatedAt = now,
+            UpdatedAt = now,
+            SyncState = SyncState.Synced
+        });
+        return room;
+    }
+
     private void UpdateSyncStatusChip()
     {
         PendingSyncCount = _syncEngine.Status.PendingCount;
@@ -237,12 +304,19 @@ public partial class HomeViewModel : BaseViewModel
         }
         if (_syncEngine.Status.IsSyncing)
         {
-            SyncChipText = "Syncing...";
+            SyncChipText = _cloudOptions.IsFirebase ? "Uploading Proofs..." : "Syncing...";
             return;
         }
         if (Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
         {
             SyncChipText = "Offline";
+            return;
+        }
+        if (_cloudOptions.IsFirebase)
+        {
+            SyncChipText = PendingSyncCount > 0
+                ? $"Pending Proofs ({PendingSyncCount})"
+                : "Firebase · Local DB";
             return;
         }
         SyncChipText = PendingSyncCount > 0 ? $"Pending ({PendingSyncCount})" : "Synced";
@@ -457,6 +531,10 @@ public partial class FolderDetailViewModel : BaseViewModel
     public bool IsPaymentsTab => SelectedSegment == 0;
     public bool IsExpensesTab => SelectedSegment == 1;
     public bool IsRosterTab => SelectedSegment == 2;
+    public bool IsFilterAll => string.Equals(StatusFilter, "All", StringComparison.OrdinalIgnoreCase);
+    public bool IsFilterPaid => string.Equals(StatusFilter, "Paid", StringComparison.OrdinalIgnoreCase);
+    public bool IsFilterPartial => string.Equals(StatusFilter, "Partial", StringComparison.OrdinalIgnoreCase);
+    public bool IsFilterVoided => string.Equals(StatusFilter, "Voided", StringComparison.OrdinalIgnoreCase);
     public string FabText => SelectedSegment switch
     {
         1 => "Add Expense",
@@ -497,7 +575,14 @@ public partial class FolderDetailViewModel : BaseViewModel
     }
 
     partial void OnSearchTextChanged(string value) => ApplyFilters();
-    partial void OnStatusFilterChanged(string value) => ApplyFilters();
+    partial void OnStatusFilterChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsFilterAll));
+        OnPropertyChanged(nameof(IsFilterPaid));
+        OnPropertyChanged(nameof(IsFilterPartial));
+        OnPropertyChanged(nameof(IsFilterVoided));
+        ApplyFilters();
+    }
 
     partial void OnMergeGrossToParentChanged(bool value)
     {
@@ -551,9 +636,15 @@ public partial class FolderDetailViewModel : BaseViewModel
             BreadcrumbText = $"Ledger > {_section.Name}";
         }
 
-        var roomSections = await _store.GetSectionsAsync(_room.Id);
-        var roomPayments = await _store.GetPaymentsByRoomAsync(_room.Id);
-        var roomExpenses = await _store.GetExpensesByRoomAsync(_room.Id);
+        var sectionsTask = _store.GetSectionsAsync(_room.Id);
+        var paymentsTask = _store.GetPaymentsByRoomAsync(_room.Id);
+        var expensesTask = _store.GetExpensesByRoomAsync(_room.Id);
+        var rosterTask = _store.GetRosterBySectionAsync(_section.Id);
+        await Task.WhenAll(sectionsTask, paymentsTask, expensesTask, rosterTask);
+        var roomSections = sectionsTask.Result;
+        var roomPayments = paymentsTask.Result;
+        var roomExpenses = expensesTask.Result;
+        var rosterList = rosterTask.Result;
 
         var summary = SectionFinancialCalculator.CalculateSummary(_section, roomSections, roomPayments, roomExpenses);
         GrossCollectedText = CurrencyFormatter.FormatPhp(summary.TotalGrossCollected);
@@ -577,7 +668,6 @@ public partial class FolderDetailViewModel : BaseViewModel
         _allPayments = roomPayments.Where(p => !p.IsDeleted && string.Equals(p.SectionId, _section.Id, StringComparison.Ordinal)).ToList();
         _allExpenses = roomExpenses.Where(e => !e.IsDeleted && string.Equals(e.SectionId, _section.Id, StringComparison.Ordinal)).ToList();
 
-        var rosterList = await _store.GetRosterBySectionAsync(_section.Id);
         _allRoster = rosterList.Select(st =>
         {
             var match = DuplicatePaymentGuard.CheckDuplicate(

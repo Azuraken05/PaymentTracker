@@ -13,6 +13,7 @@ public static class Icons
     public const string Payments = "\uef63";
     public const string Verified = "\uef76";
     public const string Warning = "\uf083";
+    public const string Error = "\ue000";
     public const string GppBad = "\uf012";
     public const string Folder = "\ue2c7";
     public const string FolderOpen = "\ue2c8";

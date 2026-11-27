@@ -3,94 +3,213 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
              xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
              xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
              x:Class="PaymentTracker.App.Views.AuthPage"
-             Title="Account">
+             x:DataType="vm:AuthViewModel"
+             NavigationPage.HasNavigationBar="False"
+             Shell.NavBarIsVisible="False">
     <ContentPage.Resources>
         <conv:InvertedBoolConverter x:Key="InvertBool" />
     </ContentPage.Resources>
     <Grid>
         <ScrollView>
-            <VerticalStackLayout Padding="24"
-                                 Spacing="16"
-                                 MaximumWidthRequest="520"
+            <VerticalStackLayout Padding="20,24,20,32"
+                                 Spacing="18"
+                                 MaximumWidthRequest="480"
                                  HorizontalOptions="Center">
 
-                <HorizontalStackLayout Spacing="8">
-                    <Button Text="Back"
-                            Style="{DynamicResource SecondaryButton}"
+                <!-- Minimal Top Bar -->
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <Button Text="{x:Static design:Icons.ArrowBack}"
+                            Style="{DynamicResource IconNavButton}"
                             Command="{Binding BackToWelcomeCommand}" />
-                    <Border Style="{DynamicResource ChipBorder}"
-                            VerticalOptions="Center">
+
+                    <Border Grid.Column="1"
+                            Style="{DynamicResource ChipBorder}"
+                            HorizontalOptions="Center"
+                            VerticalOptions="Center"
+                            IsVisible="{Binding ShowCustomServerBadge}">
                         <Border.GestureRecognizers>
                             <TapGestureRecognizer Command="{Binding ConfigureServerUrlCommand}" />
                         </Border.GestureRecognizers>
-                        <Label Text="{Binding ServerChipText}" FontSize="12" TextColor="{DynamicResource AccentColor}" />
+                        <Label Text="{Binding ServerChipText}"
+                               FontSize="11"
+                               FontFamily="JakartaSemiBold"
+                               TextColor="{DynamicResource AccentColor}"
+                               LineBreakMode="TailTruncation" />
                     </Border>
-                </HorizontalStackLayout>
 
-                <Label Text="{Binding HeaderTitle}" Style="{DynamicResource PageTitleLabel}" />
-
-                <!-- Segmented Switch -->
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="8" IsVisible="{Binding IsUpgradingFromGuest, Converter={StaticResource InvertBool}}">
-                    <Button Text="Sign In"
-                            Command="{Binding ToggleModeCommand}"
-                            CommandParameter="login"
-                            Style="{DynamicResource SecondaryButton}" />
-                    <Button Grid.Column="1"
-                            Text="Create Account"
-                            Command="{Binding ToggleModeCommand}"
-                            CommandParameter="register"
-                            Style="{DynamicResource SecondaryButton}" />
+                    <Button Grid.Column="2"
+                            Text="{x:Static design:Icons.Tune}"
+                            Style="{DynamicResource IconNavButton}"
+                            Command="{Binding ConfigureServerUrlCommand}" />
                 </Grid>
 
-                <Border Style="{DynamicResource LedgerCard}">
-                    <VerticalStackLayout Spacing="12">
-                        <VerticalStackLayout Spacing="4" IsVisible="{Binding IsRegisterMode}">
-                            <Label Text="Full Name (shown in audit logs)" Style="{DynamicResource MutedLabel}" />
-                            <Entry Text="{Binding FullName}" Placeholder="e.g., Maria Clara" />
+                <!-- Brand Header -->
+                <VerticalStackLayout Spacing="6" Margin="0,4,0,2">
+                    <Image Source="app_logo.png"
+                           WidthRequest="56"
+                           HeightRequest="56"
+                           Aspect="AspectFit"
+                           HorizontalOptions="Start" />
+                    <Label Text="{Binding HeaderTitle}" Style="{DynamicResource PageTitleLabel}" />
+                    <Label Text="{Binding HeaderSubtitle}" Style="{DynamicResource MutedLabel}" />
+                </VerticalStackLayout>
+
+                <!-- Pill Segmented Control -->
+                <Border Style="{DynamicResource SegmentedTrackBorder}"
+                        IsVisible="{Binding IsUpgradingFromGuest, Converter={StaticResource InvertBool}}">
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                        <Button Text="Sign In"
+                                Style="{DynamicResource SegmentActiveButton}"
+                                IsVisible="{Binding IsSignInMode}"
+                                Command="{Binding ToggleModeCommand}"
+                                CommandParameter="login" />
+                        <Button Text="Sign In"
+                                Style="{DynamicResource SegmentInactiveButton}"
+                                IsVisible="{Binding IsRegisterMode}"
+                                Command="{Binding ToggleModeCommand}"
+                                CommandParameter="login" />
+                        <Button Grid.Column="1"
+                                Text="Sign Up"
+                                Style="{DynamicResource SegmentActiveButton}"
+                                IsVisible="{Binding IsRegisterMode}"
+                                Command="{Binding ToggleModeCommand}"
+                                CommandParameter="register" />
+                        <Button Grid.Column="1"
+                                Text="Sign Up"
+                                Style="{DynamicResource SegmentInactiveButton}"
+                                IsVisible="{Binding IsSignInMode}"
+                                Command="{Binding ToggleModeCommand}"
+                                CommandParameter="register" />
+                    </Grid>
+                </Border>
+
+                <!-- Auth Form Card -->
+                <Border Style="{DynamicResource LedgerCard}" Padding="20">
+                    <VerticalStackLayout Spacing="16">
+
+                        <!-- Full Name (Register Only) -->
+                        <VerticalStackLayout Spacing="6" IsVisible="{Binding IsRegisterMode}">
+                            <Label Text="Full Name" FontFamily="JakartaSemiBold" FontSize="13" />
+                            <Border Style="{DynamicResource InputFieldBorder}">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Label Text="{x:Static design:Icons.Person}"
+                                           Style="{DynamicResource IconLabel}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource OnSurfaceMutedColor}" />
+                                    <Entry Grid.Column="1"
+                                           Text="{Binding FullName}"
+                                           Placeholder="e.g., Maria Clara"
+                                           ReturnType="Next" />
+                                </Grid>
+                            </Border>
+                            <Label Text="Displayed on QR receipts and audit logs" Style="{DynamicResource MutedLabel}" FontSize="11" />
                         </VerticalStackLayout>
 
-                        <VerticalStackLayout Spacing="4">
-                            <Label Text="Email" Style="{DynamicResource MutedLabel}" />
-                            <Entry Text="{Binding Email}" Keyboard="Email" Placeholder="officer@school.edu.ph" />
+                        <!-- Email -->
+                        <VerticalStackLayout Spacing="6">
+                            <Label Text="Email Address" FontFamily="JakartaSemiBold" FontSize="13" />
+                            <Border Style="{DynamicResource InputFieldBorder}">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Label Text="{x:Static design:Icons.Mail}"
+                                           Style="{DynamicResource IconLabel}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource OnSurfaceMutedColor}" />
+                                    <Entry Grid.Column="1"
+                                           Text="{Binding Email}"
+                                           Keyboard="Email"
+                                           Placeholder="officer@school.edu.ph"
+                                           ReturnType="Next" />
+                                </Grid>
+                            </Border>
                         </VerticalStackLayout>
 
-                        <VerticalStackLayout Spacing="4">
-                            <Label Text="Password" Style="{DynamicResource MutedLabel}" />
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                <Entry Text="{Binding Password}" IsPassword="{Binding HidePassword}" Placeholder="Min 8 chars (A-Z, a-z, 0-9)" />
+                        <!-- Password -->
+                        <VerticalStackLayout Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Label Text="Password" FontFamily="JakartaSemiBold" FontSize="13" VerticalTextAlignment="Center" />
                                 <Button Grid.Column="1"
-                                        Text="{Binding PasswordEyeIcon}"
-                                        FontFamily="MaterialSymbols"
-                                        FontSize="20"
-                                        WidthRequest="44"
-                                        HeightRequest="44"
-                                        Style="{DynamicResource SecondaryButton}"
-                                        Command="{Binding TogglePasswordVisibilityCommand}" />
+                                        Text="Forgot password?"
+                                        Style="{DynamicResource GhostLinkButton}"
+                                        IsVisible="{Binding IsSignInMode}"
+                                        Command="{Binding ForgotPasswordCommand}" />
                             </Grid>
+                            <Border Style="{DynamicResource InputFieldBorder}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                    <Label Text="{x:Static design:Icons.Lock}"
+                                           Style="{DynamicResource IconLabel}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource OnSurfaceMutedColor}" />
+                                    <Entry Grid.Column="1"
+                                           Text="{Binding Password}"
+                                           IsPassword="{Binding HidePassword}"
+                                           Placeholder="Min 8 chars (A-Z, a-z, 0-9)"
+                                           ReturnType="Next" />
+                                    <Button Grid.Column="2"
+                                            Text="{Binding PasswordEyeIcon}"
+                                            FontFamily="MaterialSymbols"
+                                            FontSize="20"
+                                            WidthRequest="38"
+                                            HeightRequest="38"
+                                            Padding="0"
+                                            BackgroundColor="Transparent"
+                                            BorderWidth="0"
+                                            TextColor="{DynamicResource OnSurfaceMutedColor}"
+                                            Command="{Binding TogglePasswordVisibilityCommand}" />
+                                </Grid>
+                            </Border>
                             <Label Text="{Binding PasswordStrengthText}"
                                    IsVisible="{Binding IsRegisterMode}"
-                                   Style="{DynamicResource MutedLabel}" />
+                                   Style="{DynamicResource MutedLabel}"
+                                   FontSize="12" />
                         </VerticalStackLayout>
 
-                        <VerticalStackLayout Spacing="4" IsVisible="{Binding IsRegisterMode}">
-                            <Label Text="Confirm Password" Style="{DynamicResource MutedLabel}" />
-                            <Entry Text="{Binding ConfirmPassword}" IsPassword="{Binding HidePassword}" Placeholder="Re-enter password" />
+                        <!-- Confirm Password (Register Only) -->
+                        <VerticalStackLayout Spacing="6" IsVisible="{Binding IsRegisterMode}">
+                            <Label Text="Confirm Password" FontFamily="JakartaSemiBold" FontSize="13" />
+                            <Border Style="{DynamicResource InputFieldBorder}">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Label Text="{x:Static design:Icons.VerifiedUser}"
+                                           Style="{DynamicResource IconLabel}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource OnSurfaceMutedColor}" />
+                                    <Entry Grid.Column="1"
+                                           Text="{Binding ConfirmPassword}"
+                                           IsPassword="{Binding HidePassword}"
+                                           Placeholder="Re-enter password"
+                                           ReturnType="Done" />
+                                </Grid>
+                            </Border>
                         </VerticalStackLayout>
 
-                        <Label Text="{Binding ErrorMessage}"
-                               TextColor="{DynamicResource DangerColor}"
-                               IsVisible="{Binding HasError}" />
+                        <!-- Inline Error Banner -->
+                        <Border BackgroundColor="#1FB91C1C"
+                                Stroke="{DynamicResource DangerColor}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12"
+                                Padding="12,10"
+                                IsVisible="{Binding HasError}">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                <Label Text="{x:Static design:Icons.Error}"
+                                       Style="{DynamicResource IconLabel}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource DangerColor}" />
+                                <Label Grid.Column="1"
+                                       Text="{Binding ErrorMessage}"
+                                       TextColor="{DynamicResource DangerColor}"
+                                       FontSize="13"
+                                       FontFamily="JakartaSemiBold"
+                                       VerticalTextAlignment="Center" />
+                            </Grid>
+                        </Border>
 
-                        <Button Text="Continue"
+                        <!-- Primary Submit CTA -->
+                        <Button Text="{Binding SubmitButtonText}"
                                 Style="{DynamicResource PrimaryButton}"
+                                Margin="0,4,0,0"
                                 Command="{Binding SubmitCommand}" />
-
-                        <Button Text="Forgot Password?"
-                                Style="{DynamicResource SecondaryButton}"
-                                IsVisible="{Binding IsRegisterMode, Converter={StaticResource InvertBool}}"
-                                Command="{Binding ForgotPasswordCommand}" />
                     </VerticalStackLayout>
                 </Border>
             </VerticalStackLayout>

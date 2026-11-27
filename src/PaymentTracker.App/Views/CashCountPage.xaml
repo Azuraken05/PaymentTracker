@@ -50,9 +50,9 @@
                     </CollectionView.ItemTemplate>
                 </CollectionView>
 
-                <Border Style="{DynamicResource LedgerCard}">
-                    <VerticalStackLayout Spacing="10">
-                        <Entry Text="{Binding Note}" Placeholder="Shift or turnover note (optional)" />
+                <Border Style="{DynamicResource LedgerCard}" Padding="18">
+                    <VerticalStackLayout Spacing="12">
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding Note}" Placeholder="Shift or turnover note (optional)" /></Border>
                         <Button Text="{Binding PrimaryActionLabel}" Style="{DynamicResource PrimaryButton}" Command="{Binding SubmitTurnoverCommand}" />
                     </VerticalStackLayout>
                 </Border>

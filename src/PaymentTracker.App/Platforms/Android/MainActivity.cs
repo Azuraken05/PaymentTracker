@@ -25,7 +25,7 @@ public class MainActivity : MauiAppCompatActivity
 #endif
     }
 
-    public void ApplySystemBarColors(string heroSurfaceHex, bool lightIcons)
+    public void ApplySystemBarColors(string statusHex, string navHex, bool isDarkTheme)
     {
         if (Window is null)
         {
@@ -33,12 +33,13 @@ public class MainActivity : MauiAppCompatActivity
         }
         try
         {
-            var color = Android.Graphics.Color.ParseColor(heroSurfaceHex);
+            var statusColor = Android.Graphics.Color.ParseColor(statusHex);
+            var navColor = Android.Graphics.Color.ParseColor(navHex);
             if (!OperatingSystem.IsAndroidVersionAtLeast(35))
             {
 #pragma warning disable CA1422
-                Window.SetStatusBarColor(color);
-                Window.SetNavigationBarColor(color);
+                Window.SetStatusBarColor(statusColor);
+                Window.SetNavigationBarColor(navColor);
 #pragma warning restore CA1422
             }
             if (Window.DecorView is not null)
@@ -46,8 +47,8 @@ public class MainActivity : MauiAppCompatActivity
                 var controller = WindowCompat.GetInsetsController(Window, Window.DecorView);
                 if (controller is not null)
                 {
-                    controller.AppearanceLightStatusBars = !lightIcons;
-                    controller.AppearanceLightNavigationBars = !lightIcons;
+                    controller.AppearanceLightStatusBars = !isDarkTheme;
+                    controller.AppearanceLightNavigationBars = !isDarkTheme;
                 }
             }
         }

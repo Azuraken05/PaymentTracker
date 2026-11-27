@@ -11,13 +11,13 @@
             <VerticalStackLayout Padding="16" Spacing="16" MaximumWidthRequest="720" HorizontalOptions="Center">
 
                 <!-- Profile & Branding -->
-                <Border Style="{DynamicResource LedgerCard}">
+                <Border Style="{DynamicResource LedgerCard}" Padding="18">
                     <VerticalStackLayout Spacing="10">
                         <Label Text="Room Profile &amp; Receipt Branding" Style="{DynamicResource SectionHeadingLabel}" />
-                        <Entry Text="{Binding RoomName}" IsEnabled="{Binding IsOwner}" Placeholder="Room Name" />
-                        <Entry Text="{Binding OrgSubtitle}" IsEnabled="{Binding IsOwner}" Placeholder="Organization Subtitle" />
-                        <Entry Text="{Binding ReceiptPrefix}" IsEnabled="{Binding IsOwner}" Placeholder="Receipt Prefix (Pro, e.g., CCS)" FontFamily="JetBrainsMonoBold" />
-                        <Entry Text="{Binding ReceiptFooterNote}" IsEnabled="{Binding IsOwner}" Placeholder="Receipt Footer Note (Pro)" />
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding RoomName}" IsEnabled="{Binding IsOwner}" Placeholder="Room Name" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding OrgSubtitle}" IsEnabled="{Binding IsOwner}" Placeholder="Organization Subtitle" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding ReceiptPrefix}" IsEnabled="{Binding IsOwner}" Placeholder="Receipt Prefix (Pro, e.g., CCS)" FontFamily="JetBrainsMonoBold" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding ReceiptFooterNote}" IsEnabled="{Binding IsOwner}" Placeholder="Receipt Footer Note (Pro)" /></Border>
                     </VerticalStackLayout>
                 </Border>
 

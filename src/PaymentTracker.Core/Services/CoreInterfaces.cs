@@ -63,10 +63,42 @@ public sealed record BillingVerifyResult(
     Entitlement? Entitlement,
     string? ErrorMessage = null);
 
+public enum CloudBackendMode
+{
+    Simulated = 0,
+    CustomServer = 1,
+    Firebase = 2
+}
+
 public sealed class CloudOptions
 {
+    public CloudBackendMode PreferredMode { get; set; } = CloudBackendMode.Simulated;
     public string BaseUrl { get; set; } = string.Empty;
-    public bool IsSimulated => string.IsNullOrWhiteSpace(BaseUrl);
+    public string FirebaseApiKey { get; set; } = string.Empty;
+    public string FirebaseProjectId { get; set; } = string.Empty;
+    public string FirebaseAuthDomain { get; set; } = string.Empty;
+    public string CloudinaryCloudName { get; set; } = string.Empty;
+    public string CloudinaryUploadPreset { get; set; } = string.Empty;
+    public string CloudinaryFolder { get; set; } = "payment_tracker/proofs";
+
+    public CloudBackendMode EffectiveMode
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(BaseUrl))
+            {
+                return CloudBackendMode.CustomServer;
+            }
+            if (PreferredMode == CloudBackendMode.Firebase && !string.IsNullOrWhiteSpace(FirebaseApiKey))
+            {
+                return CloudBackendMode.Firebase;
+            }
+            return CloudBackendMode.Simulated;
+        }
+    }
+
+    public bool IsSimulated => EffectiveMode == CloudBackendMode.Simulated;
+    public bool IsFirebase => EffectiveMode == CloudBackendMode.Firebase;
 }
 
 public interface ISecretStore
@@ -100,6 +132,7 @@ public interface ICloudApi
     Task<AuthResult> LoginAsync(string email, string password, CancellationToken ct = default);
     Task<AuthResult> RefreshTokenAsync(string refreshToken, CancellationToken ct = default);
     Task<bool> VerifyEmailAsync(string email, string code, CancellationToken ct = default);
+    Task<bool> ResendVerificationEmailAsync(CancellationToken ct = default);
     Task<bool> ForgotPasswordAsync(string email, CancellationToken ct = default);
     Task<bool> UpdateProfileAsync(string fullName, CancellationToken ct = default);
     Task<bool> ChangePasswordAsync(string currentPassword, string newPassword, CancellationToken ct = default);
@@ -125,6 +158,7 @@ public interface ICloudApi
     // Media
     Task<MediaUploadUrlResult> RequestUploadUrlAsync(string roomId, string fileName, string contentType, CancellationToken ct = default);
     Task<bool> UploadMediaAsync(string uploadUrl, Stream content, string contentType, CancellationToken ct = default);
+    Task<string?> UploadProofAsync(string roomId, string fileName, Stream content, string contentType, CancellationToken ct = default);
 
     // Billing
     Task<BillingVerifyResult> VerifyPurchaseAsync(BillingVerifyRequest request, CancellationToken ct = default);

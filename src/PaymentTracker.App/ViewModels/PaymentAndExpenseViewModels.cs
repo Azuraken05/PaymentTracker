@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using PaymentTracker.Core.Enums;
 using PaymentTracker.Core.Models;
 using PaymentTracker.Core.Services;
+using PaymentTracker.Data.Sync;
 
 namespace PaymentTracker.App.ViewModels;
 
@@ -14,6 +15,7 @@ public partial class NewPaymentViewModel : BaseViewModel
     private readonly ILocalWorkspaceStore _store;
     private readonly LedgerWorkspaceService _workspace;
     private readonly IProofImageService _proofService;
+    private readonly SyncEngine _syncEngine;
 
     [ObservableProperty] private string _sectionId = string.Empty;
     [ObservableProperty] private string _sectionName = string.Empty;
@@ -45,11 +47,13 @@ public partial class NewPaymentViewModel : BaseViewModel
     public NewPaymentViewModel(
         ILocalWorkspaceStore store,
         LedgerWorkspaceService workspace,
-        IProofImageService proofService)
+        IProofImageService proofService,
+        SyncEngine syncEngine)
     {
         _store = store;
         _workspace = workspace;
         _proofService = proofService;
+        _syncEngine = syncEngine;
     }
 
     partial void OnSelectedModeChanged(string value)
@@ -231,6 +235,7 @@ public partial class NewPaymentViewModel : BaseViewModel
                 {
                     var updated = await _workspace.ApplyInstallmentToPartialAsync(
                         _room.Id, dup.ExistingPayment, amount, effectiveMode, ReferenceNumber, LocalProofPath);
+                    _ = _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
                     await Shell.Current.GoToAsync($"../ReceiptDetailPage?paymentId={Uri.EscapeDataString(updated.Id)}");
                 });
                 return;
@@ -288,6 +293,7 @@ public partial class NewPaymentViewModel : BaseViewModel
                     LocalProofPath,
                     overrideReason);
 
+                _ = _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
                 await Shell.Current.GoToAsync($"../ReceiptDetailPage?paymentId={Uri.EscapeDataString(created.Id)}");
             });
         }
@@ -304,6 +310,7 @@ public partial class EditReceiptViewModel : BaseViewModel
     private readonly ILocalWorkspaceStore _store;
     private readonly LedgerWorkspaceService _workspace;
     private readonly IProofImageService _proofService;
+    private readonly SyncEngine _syncEngine;
 
     [ObservableProperty] private string _paymentId = string.Empty;
     [ObservableProperty] private string _receiptNo = string.Empty;
@@ -339,11 +346,13 @@ public partial class EditReceiptViewModel : BaseViewModel
     public EditReceiptViewModel(
         ILocalWorkspaceStore store,
         LedgerWorkspaceService workspace,
-        IProofImageService proofService)
+        IProofImageService proofService,
+        SyncEngine syncEngine)
     {
         _store = store;
         _workspace = workspace;
         _proofService = proofService;
+        _syncEngine = syncEngine;
     }
 
     partial void OnSelectedModeChanged(string value) => OnPropertyChanged(nameof(IsOnlineMode));
@@ -426,6 +435,7 @@ public partial class EditReceiptViewModel : BaseViewModel
                     ReferenceNumber,
                     LocalProofPath,
                     EditReason);
+                _ = _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
                 await Shell.Current.GoToAsync("..");
             });
         }
@@ -611,6 +621,7 @@ public partial class AddExpenseViewModel : BaseViewModel
     private readonly ILocalWorkspaceStore _store;
     private readonly LedgerWorkspaceService _workspace;
     private readonly IProofImageService _proofService;
+    private readonly SyncEngine _syncEngine;
 
     [ObservableProperty] private string _sectionId = string.Empty;
     [ObservableProperty] private string _sectionName = string.Empty;
@@ -631,11 +642,13 @@ public partial class AddExpenseViewModel : BaseViewModel
     public AddExpenseViewModel(
         ILocalWorkspaceStore store,
         LedgerWorkspaceService workspace,
-        IProofImageService proofService)
+        IProofImageService proofService,
+        SyncEngine syncEngine)
     {
         _store = store;
         _workspace = workspace;
         _proofService = proofService;
+        _syncEngine = syncEngine;
     }
 
     partial void OnLocalProofPathChanged(string? value) => OnPropertyChanged(nameof(HasProof));
@@ -682,6 +695,7 @@ public partial class AddExpenseViewModel : BaseViewModel
             {
                 await _workspace.RecordExpenseAsync(
                     _section.RoomId, _section.Id, Title, amount, SelectedCategory, Notes, PaidFromCash, LocalProofPath);
+                _ = _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
                 await Shell.Current.GoToAsync("..");
             });
         }

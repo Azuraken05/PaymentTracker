@@ -14,11 +14,12 @@
        Shell.TitleColor="{DynamicResource OnSurfaceColor}">
 
     <Shell.FlyoutHeader>
-        <VerticalStackLayout Padding="20,32,20,16" Spacing="4" BackgroundColor="{DynamicResource HeroSurfaceColor}">
-            <Label Text="{x:Static design:Icons.ReceiptLong}"
-                   FontFamily="MaterialSymbols"
-                   FontSize="28"
-                   TextColor="{DynamicResource OnHeroSurfaceColor}" />
+        <VerticalStackLayout Padding="20,32,20,16" Spacing="6" BackgroundColor="{DynamicResource HeroSurfaceColor}">
+            <Image Source="app_logo.png"
+                   WidthRequest="44"
+                   HeightRequest="44"
+                   Aspect="AspectFit"
+                   HorizontalOptions="Start" />
             <Label Text="QR Payment Tracker"
                    FontFamily="JakartaBold"
                    FontSize="18"

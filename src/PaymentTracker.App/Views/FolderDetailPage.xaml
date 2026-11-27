@@ -2,11 +2,15 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
              xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
              xmlns:models="clr-namespace:PaymentTracker.Core.Models;assembly=PaymentTracker.Core"
              xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
              x:Class="PaymentTracker.App.Views.FolderDetailPage"
              Title="{Binding FolderName}">
+    <ContentPage.Resources>
+        <conv:InvertedBoolConverter x:Key="InvertBool" />
+    </ContentPage.Resources>
     <Grid>
         <ScrollView>
             <VerticalStackLayout Padding="16,12,16,96" Spacing="14">
@@ -89,22 +93,31 @@
                 </VerticalStackLayout>
 
                 <!-- Segmented Control -->
-                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
-                    <Button Text="Payments" Style="{DynamicResource SecondaryButton}" Command="{Binding SelectSegmentCommand}" CommandParameter="0" />
-                    <Button Grid.Column="1" Text="Expenses" Style="{DynamicResource SecondaryButton}" Command="{Binding SelectSegmentCommand}" CommandParameter="1" />
-                    <Button Grid.Column="2" Text="Roster" Style="{DynamicResource SecondaryButton}" Command="{Binding SelectSegmentCommand}" CommandParameter="2" />
-                </Grid>
+                <Border Style="{DynamicResource SegmentedTrackBorder}">
+                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="4">
+                        <Button Text="Payments" Style="{DynamicResource SegmentActiveButton}" IsVisible="{Binding IsPaymentsTab}" Command="{Binding SelectSegmentCommand}" CommandParameter="0" />
+                        <Button Text="Payments" Style="{DynamicResource SegmentInactiveButton}" IsVisible="{Binding IsPaymentsTab, Converter={StaticResource InvertBool}}" Command="{Binding SelectSegmentCommand}" CommandParameter="0" />
+                        <Button Grid.Column="1" Text="Expenses" Style="{DynamicResource SegmentActiveButton}" IsVisible="{Binding IsExpensesTab}" Command="{Binding SelectSegmentCommand}" CommandParameter="1" />
+                        <Button Grid.Column="1" Text="Expenses" Style="{DynamicResource SegmentInactiveButton}" IsVisible="{Binding IsExpensesTab, Converter={StaticResource InvertBool}}" Command="{Binding SelectSegmentCommand}" CommandParameter="1" />
+                        <Button Grid.Column="2" Text="Roster" Style="{DynamicResource SegmentActiveButton}" IsVisible="{Binding IsRosterTab}" Command="{Binding SelectSegmentCommand}" CommandParameter="2" />
+                        <Button Grid.Column="2" Text="Roster" Style="{DynamicResource SegmentInactiveButton}" IsVisible="{Binding IsRosterTab, Converter={StaticResource InvertBool}}" Command="{Binding SelectSegmentCommand}" CommandParameter="2" />
+                    </Grid>
+                </Border>
 
                 <!-- Search & Status Chips -->
-                <Border Style="{DynamicResource LedgerCard}" Padding="10,4">
+                <Border Style="{DynamicResource InputFieldBorder}" Padding="8,0">
                     <SearchBar Placeholder="Search student, receipt #, or expense..." Text="{Binding SearchText}" />
                 </Border>
 
                 <HorizontalStackLayout Spacing="8" IsVisible="{Binding IsPaymentsTab}">
-                    <Button Text="All" Style="{DynamicResource SecondaryButton}" HeightRequest="34" Command="{Binding SetStatusFilterCommand}" CommandParameter="All" />
-                    <Button Text="Paid" Style="{DynamicResource SecondaryButton}" HeightRequest="34" Command="{Binding SetStatusFilterCommand}" CommandParameter="Paid" />
-                    <Button Text="Partial" Style="{DynamicResource SecondaryButton}" HeightRequest="34" Command="{Binding SetStatusFilterCommand}" CommandParameter="Partial" />
-                    <Button Text="Voided" Style="{DynamicResource SecondaryButton}" HeightRequest="34" Command="{Binding SetStatusFilterCommand}" CommandParameter="Voided" />
+                    <Button Text="All" Style="{DynamicResource PrimaryButton}" HeightRequest="36" CornerRadius="12" FontSize="12" Padding="14,0" IsVisible="{Binding IsFilterAll}" Command="{Binding SetStatusFilterCommand}" CommandParameter="All" />
+                    <Button Text="All" Style="{DynamicResource SecondaryButton}" HeightRequest="36" CornerRadius="12" FontSize="12" Padding="14,0" IsVisible="{Binding IsFilterAll, Converter={StaticResource InvertBool}}" Command="{Binding SetStatusFilterCommand}" CommandParameter="All" />
+                    <Button Text="Paid" Style="{DynamicResource PrimaryButton}" HeightRequest="36" CornerRadius="12" FontSize="12" Padding="14,0" IsVisible="{Binding IsFilterPaid}" Command="{Binding SetStatusFilterCommand}" CommandParameter="Paid" />
+                    <Button Text="Paid" Style="{DynamicResource SecondaryButton}" HeightRequest="36" CornerRadius="12" FontSize="12" Padding="14,0" IsVisible="{Binding IsFilterPaid, Converter={StaticResource InvertBool}}" Command="{Binding SetStatusFilterCommand}" CommandParameter="Paid" />
+                    <Button Text="Partial" Style="{DynamicResource PrimaryButton}" HeightRequest="36" CornerRadius="12" FontSize="12" Padding="14,0" IsVisible="{Binding IsFilterPartial}" Command="{Binding SetStatusFilterCommand}" CommandParameter="Partial" />
+                    <Button Text="Partial" Style="{DynamicResource SecondaryButton}" HeightRequest="36" CornerRadius="12" FontSize="12" Padding="14,0" IsVisible="{Binding IsFilterPartial, Converter={StaticResource InvertBool}}" Command="{Binding SetStatusFilterCommand}" CommandParameter="Partial" />
+                    <Button Text="Voided" Style="{DynamicResource PrimaryButton}" HeightRequest="36" CornerRadius="12" FontSize="12" Padding="14,0" IsVisible="{Binding IsFilterVoided}" Command="{Binding SetStatusFilterCommand}" CommandParameter="Voided" />
+                    <Button Text="Voided" Style="{DynamicResource SecondaryButton}" HeightRequest="36" CornerRadius="12" FontSize="12" Padding="14,0" IsVisible="{Binding IsFilterVoided, Converter={StaticResource InvertBool}}" Command="{Binding SetStatusFilterCommand}" CommandParameter="Voided" />
                 </HorizontalStackLayout>
 
                 <!-- Payments List -->

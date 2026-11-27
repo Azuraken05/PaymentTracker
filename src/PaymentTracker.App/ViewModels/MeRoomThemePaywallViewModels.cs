@@ -50,7 +50,7 @@ public partial class MeViewModel : BaseViewModel
         IsGuest = _session.Current.Mode == AccountMode.Guest;
         EmailOrMode = IsGuest ? "Guest mode (stored on this device only)" : _session.Current.Email;
         AppLockEnabled = _appLock.IsEnabled;
-        CloudServerLabel = _cloudOptions.IsSimulated ? "Cloud Server: Simulated (Local)" : $"Cloud Server: {_cloudOptions.BaseUrl}";
+        CloudServerLabel = FormatCloudServerLabel();
 
         var entitlements = await _store.GetEntitlementsAsync();
         Room? activeRoom = null;
@@ -103,22 +103,58 @@ public partial class MeViewModel : BaseViewModel
     [RelayCommand]
     private async Task OpenCashCountAsync() => await Shell.Current.GoToAsync("CashCountPage");
 
+    private string FormatCloudServerLabel() => _cloudOptions.EffectiveMode switch
+    {
+        CloudBackendMode.Firebase => "Cloud: Firebase Auth + Cloudinary",
+        CloudBackendMode.CustomServer => $"Cloud Server: {_cloudOptions.BaseUrl}",
+        _ => "Cloud: Simulated (Local)"
+    };
+
     [RelayCommand]
     private async Task ConfigureCloudServerAsync()
     {
-        var input = await ShowPromptAsync(
-            "Cloud Server URL",
-            "Enter Phase 2 Server URL (e.g., http://localhost:5180 or http://10.0.2.2:5180), or leave blank for Simulated Cloud:",
-            "Save",
-            "Cancel",
-            "http://localhost:5180",
-            _cloudOptions.BaseUrl);
-        if (input is null) return;
+        var page = Application.Current?.Windows.FirstOrDefault()?.Page;
+        if (page is null) return;
 
-        var trimmed = input.Trim();
-        _cloudOptions.BaseUrl = trimmed;
-        Preferences.Default.Set("cloud_api_base_url", trimmed);
-        CloudServerLabel = _cloudOptions.IsSimulated ? "Cloud Server: Simulated (Local)" : $"Cloud Server: {_cloudOptions.BaseUrl}";
+        var choice = await page.DisplayActionSheetAsync(
+            "Select Cloud Backend",
+            "Cancel",
+            null,
+            "Firebase + Cloudinary (Default)",
+            "Custom Server URL",
+            "Simulated Offline Cloud");
+
+        if (choice == "Firebase + Cloudinary (Default)")
+        {
+            _cloudOptions.PreferredMode = CloudBackendMode.Firebase;
+            _cloudOptions.BaseUrl = string.Empty;
+        }
+        else if (choice == "Simulated Offline Cloud")
+        {
+            _cloudOptions.PreferredMode = CloudBackendMode.Simulated;
+            _cloudOptions.BaseUrl = string.Empty;
+        }
+        else if (choice == "Custom Server URL")
+        {
+            var input = await ShowPromptAsync(
+                "Custom Server URL",
+                "Enter Phase 2 Server URL (e.g., http://localhost:5180 or http://10.0.2.2:5180):",
+                "Save",
+                "Cancel",
+                "http://localhost:5180",
+                _cloudOptions.BaseUrl);
+            if (input is null) return;
+            _cloudOptions.BaseUrl = input.Trim();
+            _cloudOptions.PreferredMode = CloudBackendMode.CustomServer;
+        }
+        else
+        {
+            return;
+        }
+
+        Preferences.Default.Set("cloud_backend_mode", _cloudOptions.PreferredMode.ToString());
+        Preferences.Default.Set("cloud_api_base_url", _cloudOptions.BaseUrl);
+        CloudServerLabel = FormatCloudServerLabel();
     }
 
     [RelayCommand]
@@ -640,6 +676,17 @@ public partial class ThemeSettingsViewModel : BaseViewModel
     [ObservableProperty] private string _customAccentHex = "#2563EB";
     [ObservableProperty] private bool _isCustomPaletteSelected;
     [ObservableProperty] private bool _hasProAccess;
+
+    public bool IsSystemMode => SelectedMode == ThemeMode.System;
+    public bool IsLightMode => SelectedMode == ThemeMode.Light;
+    public bool IsDarkMode => SelectedMode == ThemeMode.Dark;
+
+    partial void OnSelectedModeChanged(ThemeMode value)
+    {
+        OnPropertyChanged(nameof(IsSystemMode));
+        OnPropertyChanged(nameof(IsLightMode));
+        OnPropertyChanged(nameof(IsDarkMode));
+    }
 
     public ObservableCollection<PaletteChoiceItem> Palettes { get; } = [];
     public IReadOnlyList<string> PresetAccents { get; } = ["#2563EB", "#0F766E", "#7C2D12", "#6B21A8", "#BE123C", "#15803D"];

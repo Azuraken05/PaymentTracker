@@ -64,10 +64,25 @@ public partial class AuthViewModel : BaseViewModel
 
     public string PasswordEyeIcon => HidePassword ? Icons.Visibility : Icons.VisibilityOff;
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool IsSignInMode => !IsRegisterMode;
     public bool IsSimulatedCloud => _cloudApi.IsSimulated;
-    public string ServerChipText => _cloudOptions.IsSimulated ? "Simulated Cloud" : _cloudOptions.BaseUrl;
+    public bool ShowCustomServerBadge => _cloudOptions.EffectiveMode != CloudBackendMode.Firebase;
+    public string ServerChipText => _cloudOptions.EffectiveMode switch
+    {
+        CloudBackendMode.Firebase => "Firebase + Cloudinary",
+        CloudBackendMode.CustomServer => _cloudOptions.BaseUrl,
+        _ => "Simulated Cloud"
+    };
     public string HeaderTitle => IsUpgradingFromGuest
-        ? "Create Account & Keep My Data"
+        ? "Create Account & Keep Data"
+        : (IsRegisterMode ? "Create Free Account" : "Welcome Back");
+    public string HeaderSubtitle => IsUpgradingFromGuest
+        ? "Keep your local receipts and folders synced with your new cloud account."
+        : (IsRegisterMode
+            ? "Set up your officer profile for tamper-proof QR receipts."
+            : "Sign in to access your ledger and cloud proof backups.");
+    public string SubmitButtonText => IsUpgradingFromGuest
+        ? "Create Account & Migrate"
         : (IsRegisterMode ? "Create Free Account" : "Sign In");
 
     public AuthViewModel(
@@ -89,29 +104,69 @@ public partial class AuthViewModel : BaseViewModel
     [RelayCommand]
     private async Task ConfigureServerUrlAsync()
     {
-        var input = await ShowPromptAsync(
-            "Cloud Server URL",
-            "Enter Phase 2 Server URL (e.g., http://localhost:5180 or http://10.0.2.2:5180), or leave blank for Simulated Cloud:",
-            "Save",
-            "Cancel",
-            "http://localhost:5180",
-            _cloudOptions.BaseUrl);
-        if (input is null) return;
+        var page = Application.Current?.Windows.FirstOrDefault()?.Page;
+        if (page is null) return;
 
-        var trimmed = input.Trim();
-        _cloudOptions.BaseUrl = trimmed;
-        Preferences.Default.Set("cloud_api_base_url", trimmed);
+        var choice = await page.DisplayActionSheetAsync(
+            "Select Cloud Backend",
+            "Cancel",
+            null,
+            "Firebase + Cloudinary (Default)",
+            "Custom Server URL",
+            "Simulated Offline Cloud");
+
+        if (choice == "Firebase + Cloudinary (Default)")
+        {
+            _cloudOptions.PreferredMode = CloudBackendMode.Firebase;
+            _cloudOptions.BaseUrl = string.Empty;
+        }
+        else if (choice == "Simulated Offline Cloud")
+        {
+            _cloudOptions.PreferredMode = CloudBackendMode.Simulated;
+            _cloudOptions.BaseUrl = string.Empty;
+        }
+        else if (choice == "Custom Server URL")
+        {
+            var input = await ShowPromptAsync(
+                "Custom Server URL",
+                "Enter Phase 2 Server URL (e.g., http://localhost:5180 or http://10.0.2.2:5180):",
+                "Save",
+                "Cancel",
+                "http://localhost:5180",
+                _cloudOptions.BaseUrl);
+            if (input is null) return;
+            _cloudOptions.BaseUrl = input.Trim();
+            _cloudOptions.PreferredMode = CloudBackendMode.CustomServer;
+        }
+        else
+        {
+            return;
+        }
+
+        Preferences.Default.Set("cloud_backend_mode", _cloudOptions.PreferredMode.ToString());
+        Preferences.Default.Set("cloud_api_base_url", _cloudOptions.BaseUrl);
         OnPropertyChanged(nameof(IsSimulatedCloud));
+        OnPropertyChanged(nameof(ShowCustomServerBadge));
         OnPropertyChanged(nameof(ServerChipText));
     }
 
     partial void OnHidePasswordChanged(bool value) => OnPropertyChanged(nameof(PasswordEyeIcon));
     partial void OnErrorMessageChanged(string value) => OnPropertyChanged(nameof(HasError));
-    partial void OnIsRegisterModeChanged(bool value) => OnPropertyChanged(nameof(HeaderTitle));
+    partial void OnIsRegisterModeChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsSignInMode));
+        OnPropertyChanged(nameof(HeaderTitle));
+        OnPropertyChanged(nameof(HeaderSubtitle));
+        OnPropertyChanged(nameof(SubmitButtonText));
+    }
+
     partial void OnIsUpgradingFromGuestChanged(bool value)
     {
         if (value) IsRegisterMode = true;
+        OnPropertyChanged(nameof(IsSignInMode));
         OnPropertyChanged(nameof(HeaderTitle));
+        OnPropertyChanged(nameof(HeaderSubtitle));
+        OnPropertyChanged(nameof(SubmitButtonText));
     }
 
     partial void OnPasswordChanged(string value)
@@ -190,8 +245,12 @@ public partial class AuthViewModel : BaseViewModel
                 await _upgradeService.MigrateGuestWorkspaceToCloudAsync(Password);
             }
 
-            if (IsRegisterMode && !result.EmailVerified)
+            if ((IsRegisterMode || _cloudOptions.IsFirebase) && !result.EmailVerified)
             {
+                if (!IsRegisterMode && _cloudOptions.IsFirebase)
+                {
+                    _ = _cloudApi.ResendVerificationEmailAsync();
+                }
                 var window = Application.Current?.Windows.FirstOrDefault();
                 if (window?.Page is NavigationPage nav)
                 {
@@ -237,6 +296,7 @@ public partial class EmailVerificationViewModel : BaseViewModel
     private readonly ICloudApi _cloudApi;
     private readonly ISessionService _session;
     private readonly SyncEngine _syncEngine;
+    private readonly CloudOptions _cloudOptions;
     private readonly IServiceProvider _services;
 
     [ObservableProperty] private string _code = string.Empty;
@@ -244,34 +304,58 @@ public partial class EmailVerificationViewModel : BaseViewModel
 
     public string Email => _session.Current.Email;
     public bool IsSimulated => _cloudApi.IsSimulated;
+    public bool IsFirebaseMode => _cloudOptions.IsFirebase;
+    public bool ShowCodeEntry => !_cloudOptions.IsFirebase;
+    public bool CanSkipVerification => !_cloudOptions.IsFirebase;
+    public string InstructionText => IsFirebaseMode
+        ? $"We sent a verification link to {Email}. Click the link in your inbox, then tap 'I Have Verified My Email'."
+        : $"Enter the 6-digit verification code sent to {Email}.";
+    public string VerifyButtonText => IsFirebaseMode ? "I Have Verified My Email" : "Verify Email";
 
     public EmailVerificationViewModel(
         ICloudApi cloudApi,
         ISessionService session,
         SyncEngine syncEngine,
+        CloudOptions cloudOptions,
         IServiceProvider services)
     {
         _cloudApi = cloudApi;
         _session = session;
         _syncEngine = syncEngine;
+        _cloudOptions = cloudOptions;
         _services = services;
+    }
+
+    [RelayCommand]
+    private async Task ResendEmailAsync()
+    {
+        StatusMessage = string.Empty;
+        await RunBusyAsync("Sending verification email...", async () =>
+        {
+            var sent = await _cloudApi.ResendVerificationEmailAsync();
+            StatusMessage = sent
+                ? $"Verification email resent to {Email}."
+                : "Could not resend email right now. Please try again shortly.";
+        });
     }
 
     [RelayCommand]
     private async Task VerifyAsync()
     {
-        if (string.IsNullOrWhiteSpace(Code))
+        if (!IsFirebaseMode && string.IsNullOrWhiteSpace(Code))
         {
             StatusMessage = "Enter the 6-digit verification code.";
             return;
         }
 
-        await RunBusyAsync("Verifying email...", async () =>
+        await RunBusyAsync("Checking verification...", async () =>
         {
-            var ok = await _cloudApi.VerifyEmailAsync(Email, Code);
+            var ok = await _cloudApi.VerifyEmailAsync(Email, IsFirebaseMode ? "FIREBASE_LINK" : Code);
             if (!ok)
             {
-                StatusMessage = "Invalid code. (In simulated cloud, use 123456.)";
+                StatusMessage = IsFirebaseMode
+                    ? "Email is not verified yet. Open the Firebase email link first, then tap verify again."
+                    : "Invalid code. (In simulated cloud, use 123456.)";
                 return;
             }
 
@@ -294,8 +378,32 @@ public partial class EmailVerificationViewModel : BaseViewModel
     [RelayCommand]
     private async Task SkipForNowAsync()
     {
+        if (!CanSkipVerification)
+        {
+            StatusMessage = "Email verification is required before signing in.";
+            return;
+        }
         await _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
         SwitchRootToShell(_services);
+    }
+
+    [RelayCommand]
+    private async Task NavigateBackAsync()
+    {
+        if (IsFirebaseMode)
+        {
+            await _session.SignOutAsync();
+        }
+        var window = Application.Current?.Windows.FirstOrDefault();
+        if (window?.Page is NavigationPage nav && nav.Navigation.NavigationStack.Count > 1)
+        {
+            await nav.PopAsync();
+            return;
+        }
+        if (window is not null)
+        {
+            window.Page = _services.GetRequiredService<Views.WelcomePage>();
+        }
     }
 }
 
@@ -304,11 +412,14 @@ public partial class ForgotPasswordViewModel : BaseViewModel
     private readonly ICloudApi _cloudApi;
     [ObservableProperty] private string _email = string.Empty;
     [ObservableProperty] private string _feedback = string.Empty;
+    public bool HasFeedback => !string.IsNullOrWhiteSpace(Feedback);
 
     public ForgotPasswordViewModel(ICloudApi cloudApi)
     {
         _cloudApi = cloudApi;
     }
+
+    partial void OnFeedbackChanged(string value) => OnPropertyChanged(nameof(HasFeedback));
 
     [RelayCommand]
     private async Task SendResetAsync()
@@ -324,5 +435,14 @@ public partial class ForgotPasswordViewModel : BaseViewModel
             await _cloudApi.ForgotPasswordAsync(Email);
             Feedback = "If an account exists for that email, reset instructions have been sent.";
         });
+    }
+
+    [RelayCommand]
+    private async Task NavigateBackAsync()
+    {
+        if (Application.Current?.Windows.FirstOrDefault()?.Page is NavigationPage nav && nav.Navigation.NavigationStack.Count > 1)
+        {
+            await nav.PopAsync();
+        }
     }
 }

@@ -10,13 +10,13 @@
             <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="720" HorizontalOptions="Center">
                 <Label Text="{Binding ReceiptNo}" Style="{DynamicResource MonoLabel}" FontSize="18" />
 
-                <Border Style="{DynamicResource LedgerCard}">
+                <Border Style="{DynamicResource LedgerCard}" Padding="18">
                     <VerticalStackLayout Spacing="12">
-                        <Entry Text="{Binding FirstName}" Placeholder="First Name" />
-                        <Entry Text="{Binding LastName}" Placeholder="Last Name" />
-                        <Entry Text="{Binding StudentNumberSuffix}" Placeholder="Student No. (optional)" FontFamily="JetBrainsMonoRegular" />
-                        <Entry Text="{Binding Purpose}" Placeholder="Purpose" />
-                        <Entry Text="{Binding AmountText}" Keyboard="Numeric" Placeholder="Amount" FontFamily="JetBrainsMonoBold" />
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding FirstName}" Placeholder="First Name" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding LastName}" Placeholder="Last Name" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding StudentNumberSuffix}" Placeholder="Student No. (optional)" FontFamily="JetBrainsMonoRegular" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding Purpose}" Placeholder="Purpose" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding AmountText}" Keyboard="Numeric" Placeholder="Amount" FontFamily="JetBrainsMonoBold" /></Border>
 
                         <FlexLayout Wrap="Wrap" BindableLayout.ItemsSource="{Binding EnabledModes}">
                             <BindableLayout.ItemTemplate>
@@ -28,13 +28,15 @@
                             </BindableLayout.ItemTemplate>
                         </FlexLayout>
 
-                        <Entry Text="{Binding ReferenceNumber}" IsVisible="{Binding IsOnlineMode}" Placeholder="Reference ID" FontFamily="JetBrainsMonoRegular" />
+                        <Border Style="{DynamicResource InputFieldBorder}" IsVisible="{Binding IsOnlineMode}">
+                            <Entry Text="{Binding ReferenceNumber}" Placeholder="Reference ID" FontFamily="JetBrainsMonoRegular" />
+                        </Border>
                         <Button Text="Update Proof Photo" IsVisible="{Binding IsOnlineMode}" Style="{DynamicResource SecondaryButton}" Command="{Binding PickProofAsyncCommand}" />
                         <Image Source="{Binding LocalProofPath}" IsVisible="{Binding HasProofImage}" HeightRequest="140" Aspect="AspectFit" />
                     </VerticalStackLayout>
                 </Border>
 
-                <Border Style="{DynamicResource LedgerCard}">
+                <Border Style="{DynamicResource LedgerCard}" Padding="18">
                     <VerticalStackLayout Spacing="10">
                         <Label Text="Edit Reason (Audited)" Style="{DynamicResource SectionHeadingLabel}" />
                         <FlexLayout Wrap="Wrap" BindableLayout.ItemsSource="{Binding QuickReasons}">
@@ -46,7 +48,9 @@
                                 </DataTemplate>
                             </BindableLayout.ItemTemplate>
                         </FlexLayout>
-                        <Entry Text="{Binding EditReason}" Placeholder="Specify edit reason" />
+                        <Border Style="{DynamicResource InputFieldBorder}">
+                            <Entry Text="{Binding EditReason}" Placeholder="Specify edit reason" />
+                        </Border>
                     </VerticalStackLayout>
                 </Border>
 

@@ -41,7 +41,17 @@ dotnet run --project src/PaymentTracker.Server/PaymentTracker.Server.csproj
 - Connect MAUI Windows client: tap **Simulated Cloud** on the Sign In screen (or **Me → Cloud Server**) and enter `http://localhost:5180`.
 - Connect Android Emulator client: enter `http://10.0.2.2:5180` (leave blank to switch back to local Simulated Cloud).
 
-### 3. Build MAUI App (Windows & Android)
+### 3. Deploy Firebase Hosting Admin Console (Optional, Spark Free Tier)
+The MAUI app connects directly to **Firebase Authentication** (`payment-tracker-qr`) and **Cloudinary** (`mwl6kszh` / `payment_proofs_unsigned`) out of the box while keeping ledger tables offline in SQLite. To host the Admin Console at `https://payment-tracker-qr.web.app`:
+```powershell
+cd firebase
+npm install -g firebase-tools
+firebase login
+firebase deploy
+```
+Then open `https://payment-tracker-qr.web.app`, sign in with your Firebase email/password, and check **First-time setup: claim administrator access** on your initial login.
+
+### 4. Build MAUI App (Windows & Android)
 ```powershell
 dotnet build src/PaymentTracker.App/PaymentTracker.App.csproj -f net10.0-windows10.0.19041.0 -c Debug
 dotnet build src/PaymentTracker.App/PaymentTracker.App.csproj -f net10.0-android -c Debug

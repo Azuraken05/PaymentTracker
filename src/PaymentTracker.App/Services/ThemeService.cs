@@ -12,6 +12,7 @@ public sealed class ThemeService : IThemeService
     private const string KeyCustomAccent = "theme_custom_accent";
 
     private ResourceDictionary? _activeTokenDictionary;
+    private string? _lastAppliedSignature;
 
     public ThemePaletteId CurrentPalette { get; private set; }
     public ThemeMode CurrentMode { get; private set; }
@@ -69,24 +70,35 @@ public sealed class ThemeService : IThemeService
         };
 
         var tokens = ThemeCatalog.ResolveTokens(CurrentPalette, isDark, IsAmoledBlack, CustomAccentHex);
-        var dict = BuildDictionary(tokens);
+        var signature = $"{CurrentPalette}|{isDark}|{IsAmoledBlack}|{tokens.PrimaryColor}";
+        if (!string.Equals(_lastAppliedSignature, signature, StringComparison.Ordinal))
+        {
+            var dict = BuildDictionary(tokens);
+            var merged = app.Resources.MergedDictionaries;
+            if (_activeTokenDictionary is null)
+            {
+                merged.Add(dict);
+                _activeTokenDictionary = dict;
+            }
+            else
+            {
+                foreach (var kv in dict)
+                {
+                    _activeTokenDictionary[kv.Key] = kv.Value;
+                }
+            }
 
-        var merged = app.Resources.MergedDictionaries;
-        if (_activeTokenDictionary is not null)
-        {
-            merged.Remove(_activeTokenDictionary);
+            foreach (var kv in dict)
+            {
+                app.Resources[kv.Key] = kv.Value;
+            }
+            _lastAppliedSignature = signature;
         }
-        merged.Add(dict);
-        foreach (var kv in dict)
-        {
-            app.Resources[kv.Key] = kv.Value;
-        }
-        _activeTokenDictionary = dict;
 
 #if ANDROID
         if (Platform.CurrentActivity is MainActivity mainActivity)
         {
-            mainActivity.ApplySystemBarColors(tokens.HeroSurfaceColor, lightIcons: true);
+            mainActivity.ApplySystemBarColors(tokens.SurfaceColor, tokens.SurfaceContainerColor, isDark);
         }
 #endif
     }

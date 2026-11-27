@@ -266,14 +266,22 @@ public sealed class SyncEngine
                     !string.IsNullOrWhiteSpace(payment.LocalProofPath) &&
                     File.Exists(payment.LocalProofPath))
                 {
-                    var upload = await _cloudApi.RequestUploadUrlAsync(roomId, Path.GetFileName(payment.LocalProofPath), "image/jpeg", ct);
-                    await using var fs = File.OpenRead(payment.LocalProofPath);
-                    if (await _cloudApi.UploadMediaAsync(upload.UploadUrl, fs, "image/jpeg", ct))
+                    try
                     {
-                        payment.RemoteProofUrl = upload.PublicUrl;
-                        await _store.UpsertPaymentAsync(payment);
-                        item.PayloadJson = System.Text.Json.JsonSerializer.Serialize(payment);
-                        await _store.UpdateOutboxItemAsync(item);
+                        await using var fs = File.OpenRead(payment.LocalProofPath);
+                        var remoteUrl = await _cloudApi.UploadProofAsync(
+                            roomId, Path.GetFileName(payment.LocalProofPath), fs, "image/jpeg", ct);
+                        if (!string.IsNullOrWhiteSpace(remoteUrl))
+                        {
+                            payment.RemoteProofUrl = remoteUrl;
+                            await _store.UpsertPaymentAsync(payment);
+                            item.PayloadJson = System.Text.Json.JsonSerializer.Serialize(payment);
+                            await _store.UpdateOutboxItemAsync(item);
+                        }
+                    }
+                    catch
+                    {
+                        // Leave RemoteProofUrl empty so it retries on the next sync cycle
                     }
                 }
             }
@@ -285,14 +293,22 @@ public sealed class SyncEngine
                     !string.IsNullOrWhiteSpace(expense.LocalProofPath) &&
                     File.Exists(expense.LocalProofPath))
                 {
-                    var upload = await _cloudApi.RequestUploadUrlAsync(roomId, Path.GetFileName(expense.LocalProofPath), "image/jpeg", ct);
-                    await using var fs = File.OpenRead(expense.LocalProofPath);
-                    if (await _cloudApi.UploadMediaAsync(upload.UploadUrl, fs, "image/jpeg", ct))
+                    try
                     {
-                        expense.RemoteProofUrl = upload.PublicUrl;
-                        await _store.UpsertExpenseAsync(expense);
-                        item.PayloadJson = System.Text.Json.JsonSerializer.Serialize(expense);
-                        await _store.UpdateOutboxItemAsync(item);
+                        await using var fs = File.OpenRead(expense.LocalProofPath);
+                        var remoteUrl = await _cloudApi.UploadProofAsync(
+                            roomId, Path.GetFileName(expense.LocalProofPath), fs, "image/jpeg", ct);
+                        if (!string.IsNullOrWhiteSpace(remoteUrl))
+                        {
+                            expense.RemoteProofUrl = remoteUrl;
+                            await _store.UpsertExpenseAsync(expense);
+                            item.PayloadJson = System.Text.Json.JsonSerializer.Serialize(expense);
+                            await _store.UpdateOutboxItemAsync(item);
+                        }
+                    }
+                    catch
+                    {
+                        // Leave RemoteProofUrl empty so it retries on the next sync cycle
                     }
                 }
             }

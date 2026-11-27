@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using PaymentTracker.Core.Enums;
 using PaymentTracker.Core.Services;
 using PaymentTracker.Data.Sync;
@@ -7,9 +8,11 @@ namespace PaymentTracker.App.Services;
 public sealed class MauiSecretStore : ISecretStore
 {
     private const string FallbackPrefix = "sec_fallback_";
+    private readonly ConcurrentDictionary<string, string?> _cache = new(StringComparer.Ordinal);
 
     public async Task SetAsync(string key, string value)
     {
+        _cache[key] = value;
         try
         {
             await SecureStorage.Default.SetAsync(key, value);
@@ -23,11 +26,17 @@ public sealed class MauiSecretStore : ISecretStore
 
     public async Task<string?> GetAsync(string key)
     {
+        if (_cache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
         try
         {
             var val = await SecureStorage.Default.GetAsync(key);
             if (!string.IsNullOrEmpty(val))
             {
+                _cache[key] = val;
                 return val;
             }
         }
@@ -36,11 +45,17 @@ public sealed class MauiSecretStore : ISecretStore
             // Ignore and check Preferences fallback
         }
         var fallback = Preferences.Default.Get(FallbackPrefix + key, string.Empty);
-        return string.IsNullOrEmpty(fallback) ? null : fallback;
+        var resolved = string.IsNullOrEmpty(fallback) ? null : fallback;
+        if (resolved is not null)
+        {
+            _cache[key] = resolved;
+        }
+        return resolved;
     }
 
     public Task RemoveAsync(string key)
     {
+        _cache.TryRemove(key, out _);
         try
         {
             SecureStorage.Default.Remove(key);
@@ -62,6 +77,7 @@ public sealed class MauiSessionService : ISessionService
     private const string KeyEmail = "session_email";
     private const string KeyVerified = "session_email_verified";
     private const string KeyActiveRoomId = "session_active_room_id";
+    private const string KeyHasAccessToken = "session_has_access_token";
     private const string KeyAccessToken = "session_access_token";
     private const string KeyRefreshToken = "session_refresh_token";
 
@@ -99,7 +115,10 @@ public sealed class MauiSessionService : ISessionService
         var verified = Preferences.Default.Get(KeyVerified, false);
         var activeRoom = Preferences.Default.Get<string?>(KeyActiveRoomId, null);
 
-        var isAuth = mode == AccountMode.Guest || !string.IsNullOrWhiteSpace(await _secrets.GetAsync(KeyAccessToken));
+        var isAuth = mode == AccountMode.Guest ||
+                     (Preferences.Default.ContainsKey(KeyHasAccessToken)
+                         ? Preferences.Default.Get(KeyHasAccessToken, false)
+                         : !string.IsNullOrWhiteSpace(await _secrets.GetAsync(KeyAccessToken)));
         Current = new UserSessionState(mode, uid, name, email, verified, activeRoom, isAuth);
         SessionChanged?.Invoke(this, Current);
     }
@@ -142,6 +161,7 @@ public sealed class MauiSessionService : ISessionService
 
         if (!string.IsNullOrWhiteSpace(auth.AccessToken))
         {
+            Preferences.Default.Set(KeyHasAccessToken, true);
             await _secrets.SetAsync(KeyAccessToken, auth.AccessToken);
         }
         if (!string.IsNullOrWhiteSpace(auth.RefreshToken))
@@ -198,6 +218,7 @@ public sealed class MauiSessionService : ISessionService
         Preferences.Default.Remove(KeyEmail);
         Preferences.Default.Remove(KeyVerified);
         Preferences.Default.Remove(KeyActiveRoomId);
+        Preferences.Default.Remove(KeyHasAccessToken);
 
         Current = new UserSessionState(AccountMode.Guest, string.Empty, "Treasurer", string.Empty, false, null, false);
         SessionChanged?.Invoke(this, Current);

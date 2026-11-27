@@ -13,7 +13,7 @@
         <VerticalStackLayout Padding="16,12,16,8" Spacing="10">
             <Label Text="Audit Trail" Style="{DynamicResource PageTitleLabel}" />
 
-            <Border Style="{DynamicResource LedgerCard}" Padding="10,4">
+            <Border Style="{DynamicResource InputFieldBorder}" Padding="8,0">
                 <SearchBar Placeholder="Search logs, receipt #, or officer..." Text="{Binding SearchQuery}" />
             </Border>
 

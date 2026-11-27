@@ -7,20 +7,20 @@
     <Grid>
         <ScrollView>
             <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="600" HorizontalOptions="Center">
-                <Border Style="{DynamicResource LedgerCard}">
-                    <VerticalStackLayout Spacing="10">
+                <Border Style="{DynamicResource LedgerCard}" Padding="18">
+                    <VerticalStackLayout Spacing="12">
                         <Label Text="Display Name" Style="{DynamicResource SectionHeadingLabel}" />
                         <Label Text="{Binding Email}" Style="{DynamicResource MutedLabel}" />
-                        <Entry Text="{Binding FullName}" Placeholder="Full Name" />
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding FullName}" Placeholder="Full Name" /></Border>
                         <Button Text="Save Name" Style="{DynamicResource PrimaryButton}" Command="{Binding SaveNameCommand}" />
                     </VerticalStackLayout>
                 </Border>
 
-                <Border Style="{DynamicResource LedgerCard}">
-                    <VerticalStackLayout Spacing="10">
+                <Border Style="{DynamicResource LedgerCard}" Padding="18">
+                    <VerticalStackLayout Spacing="12">
                         <Label Text="Change Password" Style="{DynamicResource SectionHeadingLabel}" />
-                        <Entry Text="{Binding CurrentPassword}" IsPassword="True" Placeholder="Current Password" />
-                        <Entry Text="{Binding NewPassword}" IsPassword="True" Placeholder="New Password" />
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding CurrentPassword}" IsPassword="True" Placeholder="Current Password" /></Border>
+                        <Border Style="{DynamicResource InputFieldBorder}"><Entry Text="{Binding NewPassword}" IsPassword="True" Placeholder="New Password" /></Border>
                         <Button Text="Update Password" Style="{DynamicResource SecondaryButton}" Command="{Binding ChangePasswordCommand}" />
                     </VerticalStackLayout>
                 </Border>

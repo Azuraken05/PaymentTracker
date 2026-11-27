@@ -5,23 +5,34 @@ using PaymentTracker.Core.Services;
 namespace PaymentTracker.Data.Cloud;
 
 /// <summary>
-/// Dynamically delegates ICloudApi calls to SimulatedCloudApi when CloudOptions.BaseUrl is empty,
-/// or HttpCloudApi when a Phase 2 server URL is configured.
+/// Dynamically delegates ICloudApi calls to FirebaseCloudinaryCloudApi, HttpCloudApi, or SimulatedCloudApi
+/// based on CloudOptions.EffectiveMode.
 /// </summary>
 public sealed class CloudApiRouter : ICloudApi
 {
     private readonly CloudOptions _options;
     private readonly SimulatedCloudApi _simulated;
     private readonly HttpCloudApi _http;
+    private readonly FirebaseCloudinaryCloudApi _firebase;
 
-    public CloudApiRouter(CloudOptions options, SimulatedCloudApi simulated, HttpCloudApi http)
+    public CloudApiRouter(
+        CloudOptions options,
+        SimulatedCloudApi simulated,
+        HttpCloudApi http,
+        FirebaseCloudinaryCloudApi firebase)
     {
         _options = options;
         _simulated = simulated;
         _http = http;
+        _firebase = firebase;
     }
 
-    private ICloudApi Active => _options.IsSimulated ? _simulated : _http;
+    private ICloudApi Active => _options.EffectiveMode switch
+    {
+        CloudBackendMode.CustomServer => _http,
+        CloudBackendMode.Firebase => _firebase,
+        _ => _simulated
+    };
 
     public bool IsSimulated => _options.IsSimulated;
 
@@ -36,6 +47,9 @@ public sealed class CloudApiRouter : ICloudApi
 
     public Task<bool> VerifyEmailAsync(string email, string code, CancellationToken ct = default) =>
         Active.VerifyEmailAsync(email, code, ct);
+
+    public Task<bool> ResendVerificationEmailAsync(CancellationToken ct = default) =>
+        Active.ResendVerificationEmailAsync(ct);
 
     public Task<bool> ForgotPasswordAsync(string email, CancellationToken ct = default) =>
         Active.ForgotPasswordAsync(email, ct);
@@ -88,6 +102,9 @@ public sealed class CloudApiRouter : ICloudApi
     public Task<bool> UploadMediaAsync(string uploadUrl, Stream content, string contentType, CancellationToken ct = default) =>
         Active.UploadMediaAsync(uploadUrl, content, contentType, ct);
 
+    public Task<string?> UploadProofAsync(string roomId, string fileName, Stream content, string contentType, CancellationToken ct = default) =>
+        Active.UploadProofAsync(roomId, fileName, content, contentType, ct);
+
     public Task<BillingVerifyResult> VerifyPurchaseAsync(BillingVerifyRequest request, CancellationToken ct = default) =>
         Active.VerifyPurchaseAsync(request, ct);
 
@@ -111,19 +128,22 @@ public sealed class RoomRealtimeRouter : IRoomRealtimeClient
         _sim = sim;
         _signalR = signalR;
 
-        _sim.RoomChanged += (_, id) => { if (_options.IsSimulated) RoomChanged?.Invoke(this, id); };
-        _sim.MemberRevoked += (_, id) => { if (_options.IsSimulated) MemberRevoked?.Invoke(this, id); };
-        _sim.RoomDeleted += (_, id) => { if (_options.IsSimulated) RoomDeleted?.Invoke(this, id); };
+        _sim.RoomChanged += (_, id) => { if (_options.EffectiveMode == CloudBackendMode.Simulated) RoomChanged?.Invoke(this, id); };
+        _sim.MemberRevoked += (_, id) => { if (_options.EffectiveMode == CloudBackendMode.Simulated) MemberRevoked?.Invoke(this, id); };
+        _sim.RoomDeleted += (_, id) => { if (_options.EffectiveMode == CloudBackendMode.Simulated) RoomDeleted?.Invoke(this, id); };
 
-        _signalR.RoomChanged += (_, id) => { if (!_options.IsSimulated) RoomChanged?.Invoke(this, id); };
-        _signalR.MemberRevoked += (_, id) => { if (!_options.IsSimulated) MemberRevoked?.Invoke(this, id); };
-        _signalR.RoomDeleted += (_, id) => { if (!_options.IsSimulated) RoomDeleted?.Invoke(this, id); };
+        _signalR.RoomChanged += (_, id) => { if (_options.EffectiveMode == CloudBackendMode.CustomServer) RoomChanged?.Invoke(this, id); };
+        _signalR.MemberRevoked += (_, id) => { if (_options.EffectiveMode == CloudBackendMode.CustomServer) MemberRevoked?.Invoke(this, id); };
+        _signalR.RoomDeleted += (_, id) => { if (_options.EffectiveMode == CloudBackendMode.CustomServer) RoomDeleted?.Invoke(this, id); };
     }
 
     public Task ConnectAsync(string? accessToken, IEnumerable<string> roomIds, CancellationToken ct = default) =>
-        _options.IsSimulated
-            ? _sim.ConnectAsync(accessToken, roomIds, ct)
-            : _signalR.ConnectAsync(accessToken, roomIds, ct);
+        _options.EffectiveMode switch
+        {
+            CloudBackendMode.Simulated => _sim.ConnectAsync(accessToken, roomIds, ct),
+            CloudBackendMode.CustomServer => _signalR.ConnectAsync(accessToken, roomIds, ct),
+            _ => Task.CompletedTask
+        };
 
     public async Task DisconnectAsync()
     {

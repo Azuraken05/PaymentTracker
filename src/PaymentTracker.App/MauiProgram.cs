@@ -1,5 +1,6 @@
 using CommunityToolkit.Maui;
 using Microsoft.Extensions.Logging;
+using Microsoft.Maui.Handlers;
 using PaymentTracker.App.Services;
 using PaymentTracker.App.ViewModels;
 using PaymentTracker.App.Views;
@@ -44,11 +45,25 @@ public static class MauiProgram
         builder.Logging.AddDebug();
 #endif
 
-        // Configuration
+        ConfigureNativeHandlers();
+
+        // Configuration (Firebase Auth + Cloudinary Unsigned Upload by default; online ledger DB optional)
         var savedBaseUrl = Preferences.Default.Get("cloud_api_base_url", string.Empty);
+        var savedModeRaw = Preferences.Default.Get("cloud_backend_mode", nameof(CloudBackendMode.Firebase));
+        if (!Enum.TryParse<CloudBackendMode>(savedModeRaw, true, out var preferredMode))
+        {
+            preferredMode = CloudBackendMode.Firebase;
+        }
         var cloudOptions = new CloudOptions
         {
-            BaseUrl = savedBaseUrl
+            PreferredMode = preferredMode,
+            BaseUrl = savedBaseUrl,
+            FirebaseApiKey = "AIzaSyA7T5z5iCBrCYFuWmlO8BLMyPXVzKNcyEs",
+            FirebaseProjectId = "payment-tracker-qr",
+            FirebaseAuthDomain = "payment-tracker-qr.firebaseapp.com",
+            CloudinaryCloudName = "mwl6kszh",
+            CloudinaryUploadPreset = "payment_proofs_unsigned",
+            CloudinaryFolder = "payment_tracker/proofs"
         };
         builder.Services.AddSingleton(cloudOptions);
         builder.Services.AddSingleton(new MonetizationOptions());
@@ -71,8 +86,10 @@ public static class MauiProgram
         builder.Services.AddSingleton<IReceiptRendererService, SkiaReceiptRendererService>();
         builder.Services.AddSingleton<IProofImageService, SkiaProofImageService>();
 
-        // Cloud API & Realtime (dynamically switches between SimulatedCloudApi and HttpCloudApi + SignalR)
+        // Cloud API & Realtime (dynamically switches between FirebaseCloudinaryCloudApi, HttpCloudApi, and SimulatedCloudApi)
         builder.Services.AddHttpClient<HttpCloudApi>()
+            .AddStandardResilienceHandler();
+        builder.Services.AddHttpClient<FirebaseCloudinaryCloudApi>()
             .AddStandardResilienceHandler();
         builder.Services.AddSingleton<SimulatedRealtimeBus>();
         builder.Services.AddSingleton<SignalRRoomRealtimeClient>();
@@ -150,5 +167,61 @@ public static class MauiProgram
         builder.Services.AddTransient<AppLockPage>();
 
         return builder.Build();
+    }
+
+    private static void ConfigureNativeHandlers()
+    {
+        EntryHandler.Mapper.AppendToMapping("LedgerBorderlessEntry", (handler, _) =>
+        {
+#if ANDROID
+            handler.PlatformView.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(Android.Graphics.Color.Transparent);
+            handler.PlatformView.SetBackgroundColor(Android.Graphics.Color.Transparent);
+            handler.PlatformView.SetPadding(0, 8, 0, 8);
+#elif WINDOWS
+            handler.PlatformView.BorderThickness = new Microsoft.UI.Xaml.Thickness(0);
+#endif
+        });
+
+        EditorHandler.Mapper.AppendToMapping("LedgerBorderlessEditor", (handler, _) =>
+        {
+#if ANDROID
+            handler.PlatformView.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(Android.Graphics.Color.Transparent);
+            handler.PlatformView.SetBackgroundColor(Android.Graphics.Color.Transparent);
+            handler.PlatformView.SetPadding(0, 8, 0, 8);
+#elif WINDOWS
+            handler.PlatformView.BorderThickness = new Microsoft.UI.Xaml.Thickness(0);
+#endif
+        });
+
+        PickerHandler.Mapper.AppendToMapping("LedgerBorderlessPicker", (handler, _) =>
+        {
+#if ANDROID
+            handler.PlatformView.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(Android.Graphics.Color.Transparent);
+            handler.PlatformView.SetBackgroundColor(Android.Graphics.Color.Transparent);
+            handler.PlatformView.SetPadding(0, 8, 0, 8);
+#elif WINDOWS
+            handler.PlatformView.BorderThickness = new Microsoft.UI.Xaml.Thickness(0);
+#endif
+        });
+
+        DatePickerHandler.Mapper.AppendToMapping("LedgerBorderlessDatePicker", (handler, _) =>
+        {
+#if ANDROID
+            handler.PlatformView.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(Android.Graphics.Color.Transparent);
+            handler.PlatformView.SetBackgroundColor(Android.Graphics.Color.Transparent);
+#endif
+        });
+
+        SearchBarHandler.Mapper.AppendToMapping("LedgerBorderlessSearchBar", (handler, _) =>
+        {
+#if ANDROID
+            var searchPlateId = handler.PlatformView.Context?.Resources?.GetIdentifier("android:id/search_plate", null, null) ?? 0;
+            if (searchPlateId != 0)
+            {
+                var plate = handler.PlatformView.FindViewById(searchPlateId);
+                plate?.SetBackgroundColor(Android.Graphics.Color.Transparent);
+            }
+#endif
+        });
     }
 }
