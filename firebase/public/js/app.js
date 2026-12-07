@@ -2488,3 +2488,202 @@ function openRoomSwitcherModal() {
     goNav("home");
   });
 }
+
+/* ---------- Ledger Assistant (Online-Only RAG FAB) ---------- */
+const assistantState = {
+  open: false,
+  busy: false,
+  serverUrl: (localStorage.getItem("pt_server_url") || "").trim(),
+  quota: null,
+  messages: []
+};
+
+const ASSISTANT_STARTERS = [
+  "How much did we collect in total?",
+  "Who still owes fees in our folders?",
+  "Show refunds and disbursements",
+  "Top collection categories"
+];
+
+function updateAssistantFabState() {
+  const fab = document.getElementById("assistant-fab");
+  const sheet = document.getElementById("assistant-sheet");
+  if (!fab) return;
+  const online = navigator.onLine;
+  const disabled = !online || (assistantState.quota && !assistantState.quota.enabled);
+  fab.classList.toggle("disabled", Boolean(disabled));
+  if (!online) {
+    fab.title = "Ledger Assistant needs an internet connection.";
+    if (sheet && !sheet.classList.contains("hidden")) sheet.classList.add("hidden");
+  } else if (assistantState.quota && !assistantState.quota.enabled) {
+    fab.title = assistantState.quota.disabledReason || "Unavailable";
+  } else {
+    fab.title = "Ask your ledger";
+  }
+}
+
+async function getAssistantBearerToken() {
+  if (state.mode === "cloud" && state.user) {
+    return await state.user.getIdToken().catch(() => null);
+  }
+  return null;
+}
+
+async function refreshAssistantQuota() {
+  const label = document.getElementById("assistant-quota-label");
+  if (!assistantState.serverUrl) {
+    if (label) label.textContent = `${state.entitlement?.label || "Verified Account"} · Server URL needed`;
+    return;
+  }
+  const token = await getAssistantBearerToken();
+  if (!token || !navigator.onLine) return;
+  try {
+    const r = await fetch(`${assistantState.serverUrl.replace(/\/$/, "")}/assistant/quota?roomId=${encodeURIComponent(state.activeRoomId || "")}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (r.ok) {
+      assistantState.quota = await r.json();
+      if (label && assistantState.quota) {
+        const rem = Math.max(0, (assistantState.quota.limit || 20) - (assistantState.quota.used || 0));
+        label.textContent = `${rem} / ${assistantState.quota.limit} left · ${assistantState.quota.planLabel || "Free"}`;
+      }
+    }
+  } catch {
+    // Keep last state
+  }
+  updateAssistantFabState();
+}
+
+function renderAssistantBody() {
+  const body = document.getElementById("assistant-body");
+  if (!body) return;
+  if (!navigator.onLine) {
+    body.innerHTML = `<div class="error-banner">Ledger Assistant needs an internet connection.</div>`;
+    return;
+  }
+  if (!assistantState.serverUrl) {
+    body.innerHTML = `
+      <div class="card stack" style="padding:12px;gap:8px;">
+        <strong class="small">Connect Ledger Server (RAG API)</strong>
+        <div class="small muted">To keep Groq &amp; Gemini API keys strictly server-side, enter your running PaymentTracker.Server URL (e.g. <code>http://localhost:5210</code>):</div>
+        <input id="assistant-srv-input" class="input-box" style="min-height:38px;padding:6px 10px;" placeholder="http://localhost:5210" value="${esc(assistantState.serverUrl)}" />
+        <button type="button" class="btn btn-accent btn-sm" id="assistant-srv-save">Save Server URL</button>
+      </div>`;
+    document.getElementById("assistant-srv-save")?.addEventListener("click", async () => {
+      const val = (document.getElementById("assistant-srv-input")?.value || "").trim().replace(/\/$/, "");
+      assistantState.serverUrl = val;
+      localStorage.setItem("pt_server_url", val);
+      await refreshAssistantQuota();
+      renderAssistantBody();
+    });
+    return;
+  }
+
+  let html = "";
+  if (assistantState.quota && !assistantState.quota.consentAccepted) {
+    html += `
+      <div class="card stack" style="padding:12px;gap:8px;">
+        <strong class="small">Privacy &amp; AI Disclosure</strong>
+        <div class="small muted">Ledger Assistant sends summarized ledger records (receipt numbers, amounts, minimized initials) to your server AI endpoint. Totals are computed deterministically by the server.</div>
+        <button type="button" class="btn btn-accent btn-sm" id="assistant-accept-consent">Accept &amp; Enable Assistant</button>
+      </div>`;
+  } else {
+    if (assistantState.messages.length === 0) {
+      html += `<div class="small muted">Try asking:</div>`;
+      html += ASSISTANT_STARTERS.map((q) =>
+        `<button type="button" class="btn btn-secondary btn-sm assistant-starter" data-q="${esc(q)}" style="justify-content:flex-start;text-align:left;height:auto;padding:8px 10px;">${esc(q)}</button>`
+      ).join("");
+    }
+    html += assistantState.messages.map((m) => `
+      <div class="assistant-msg ${m.isUser ? "user" : "bot"}">
+        <div>${esc(m.text)}</div>
+        ${m.citations?.length ? `<div class="citation-row">${m.citations.map((c) => `<button type="button" class="citation-chip" data-sec="${esc(c.sectionId || "")}">${esc(c.label)}</button>`).join("")}</div>` : ""}
+      </div>`).join("");
+  }
+  body.innerHTML = html;
+  body.scrollTop = body.scrollHeight;
+
+  document.getElementById("assistant-accept-consent")?.addEventListener("click", async () => {
+    const token = await getAssistantBearerToken();
+    if (!token) return;
+    await fetch(`${assistantState.serverUrl}/assistant/consent`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    await refreshAssistantQuota();
+    renderAssistantBody();
+  });
+  body.querySelectorAll(".assistant-starter").forEach((b) => b.addEventListener("click", () => askAssistant(b.dataset.q)));
+  body.querySelectorAll(".citation-chip").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.sec) {
+      state.activeSectionId = b.dataset.sec;
+      goNav("folder");
+    } else {
+      goNav("ledger");
+    }
+  }));
+}
+
+async function askAssistant(question) {
+  if (!question || assistantState.busy) return;
+  if (!navigator.onLine) {
+    renderAssistantBody();
+    return;
+  }
+  assistantState.messages.push({ isUser: true, text: question, citations: [] });
+  assistantState.busy = true;
+  renderAssistantBody();
+
+  try {
+    const token = await getAssistantBearerToken();
+    if (!token) {
+      assistantState.messages.push({ isUser: false, text: "Sign in with a verified account to use Ledger Assistant.", citations: [] });
+      return;
+    }
+    const resp = await fetch(`${assistantState.serverUrl}/assistant/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ question, roomId: state.activeRoomId || null, crossRoom: false })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok) {
+      if (data.quota) assistantState.quota = data.quota;
+      assistantState.messages.push({ isUser: false, text: data.answer || "No response.", citations: data.citations || [] });
+      await refreshAssistantQuota();
+    } else {
+      assistantState.messages.push({ isUser: false, text: data.message || `Error (${resp.status})`, citations: [] });
+    }
+  } catch {
+    assistantState.messages.push({ isUser: false, text: "Could not reach Ledger Server. Check your Server URL or connection.", citations: [] });
+  } finally {
+    assistantState.busy = false;
+    renderAssistantBody();
+  }
+}
+
+document.getElementById("assistant-fab")?.addEventListener("click", async () => {
+  if (!navigator.onLine) {
+    alert("Ledger Assistant needs an internet connection.");
+    return;
+  }
+  const sheet = document.getElementById("assistant-sheet");
+  if (!sheet) return;
+  assistantState.open = sheet.classList.contains("hidden");
+  sheet.classList.toggle("hidden", !assistantState.open);
+  if (assistantState.open) {
+    await refreshAssistantQuota();
+    renderAssistantBody();
+  }
+});
+document.getElementById("assistant-close")?.addEventListener("click", () => {
+  assistantState.open = false;
+  document.getElementById("assistant-sheet")?.classList.add("hidden");
+});
+document.getElementById("assistant-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const inp = document.getElementById("assistant-input");
+  const q = (inp?.value || "").trim();
+  if (!q) return;
+  inp.value = "";
+  askAssistant(q);
+});
+window.addEventListener("online", updateAssistantFabState);
+window.addEventListener("offline", updateAssistantFabState);
+updateAssistantFabState();

@@ -82,6 +82,7 @@
 
             </VerticalStackLayout>
         </ScrollView>
+        <controls:AssistantFabView />
         <controls:LoadingOverlay />
     </Grid>
 </ContentPage>

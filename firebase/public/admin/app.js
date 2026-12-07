@@ -933,3 +933,159 @@ function escapeHtml(str) {
 function escapeAttr(str) {
   return escapeHtml(str).replace(/'/g, "\\'");
 }
+
+/* ---------- Admin Ledger Assistant (Online-Only RAG FAB) ---------- */
+const admAssistant = {
+  open: false,
+  busy: false,
+  serverUrl: (localStorage.getItem("pt_server_url") || "").trim(),
+  quota: null,
+  messages: []
+};
+
+const ADM_STARTERS = [
+  "Summarize total collections across our org",
+  "Show recent refunds and disbursements",
+  "Top collection categories in our org",
+  "How many unpaid roster students remain?"
+];
+
+function updateAdmAssistantFab() {
+  const fab = document.getElementById("adm-assistant-fab");
+  const sheet = document.getElementById("adm-assistant-sheet");
+  if (!fab) return;
+  const online = navigator.onLine;
+  const disabled = !online || (admAssistant.quota && !admAssistant.quota.enabled);
+  fab.classList.toggle("disabled", Boolean(disabled));
+  if (!online) {
+    fab.title = "Ledger Assistant needs an internet connection.";
+    sheet?.classList.add("hidden");
+  } else {
+    fab.title = "Ask your ledger";
+  }
+}
+
+async function getAdmToken() {
+  return await state.user?.getIdToken?.().catch(() => null);
+}
+
+async function refreshAdmQuota() {
+  const lbl = document.getElementById("adm-assistant-quota-label");
+  if (!admAssistant.serverUrl) {
+    if (lbl) lbl.textContent = "Server URL needed for RAG";
+    return;
+  }
+  const token = await getAdmToken();
+  if (!token || !navigator.onLine) return;
+  try {
+    const orgId = typeof activeOrgId === "function" ? activeOrgId() : "";
+    const r = await fetch(`${admAssistant.serverUrl}/assistant/quota?orgId=${encodeURIComponent(orgId || "")}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (r.ok) {
+      admAssistant.quota = await r.json();
+      if (lbl && admAssistant.quota) {
+        const rem = Math.max(0, (admAssistant.quota.limit || 20) - (admAssistant.quota.used || 0));
+        lbl.textContent = `${rem} / ${admAssistant.quota.limit} left · ${admAssistant.quota.planLabel || "Admin"}`;
+      }
+    }
+  } catch { }
+  updateAdmAssistantFab();
+}
+
+function renderAdmAssistantBody() {
+  const body = document.getElementById("adm-assistant-body");
+  if (!body) return;
+  if (!navigator.onLine) {
+    body.innerHTML = `<div class="error-banner">Ledger Assistant needs an internet connection.</div>`;
+    return;
+  }
+  if (!admAssistant.serverUrl) {
+    body.innerHTML = `
+      <div class="card stack" style="padding:12px;gap:8px;">
+        <strong class="small">Connect Ledger Server (RAG API)</strong>
+        <div class="small muted">Enter your PaymentTracker.Server URL (e.g. <code>http://localhost:5210</code>) so AI keys stay strictly server-side:</div>
+        <input id="adm-srv-input" placeholder="http://localhost:5210" value="${escapeHtml(admAssistant.serverUrl)}" />
+        <button type="button" class="btn btn-accent btn-sm" id="adm-srv-save">Save Server URL</button>
+      </div>`;
+    document.getElementById("adm-srv-save")?.addEventListener("click", async () => {
+      const v = (document.getElementById("adm-srv-input")?.value || "").trim().replace(/\/$/, "");
+      admAssistant.serverUrl = v;
+      localStorage.setItem("pt_server_url", v);
+      await refreshAdmQuota();
+      renderAdmAssistantBody();
+    });
+    return;
+  }
+
+  let html = "";
+  if (admAssistant.messages.length === 0) {
+    html += `<div class="small muted">Try asking:</div>`;
+    html += ADM_STARTERS.map((q) =>
+      `<button type="button" class="btn btn-secondary btn-sm adm-ast-starter" data-q="${escapeHtml(q)}" style="justify-content:flex-start;text-align:left;">${escapeHtml(q)}</button>`
+    ).join("");
+  }
+  html += admAssistant.messages.map((m) => `<div class="assistant-msg ${m.isUser ? "user" : "bot"}">${escapeHtml(m.text)}</div>`).join("");
+  body.innerHTML = html;
+  body.scrollTop = body.scrollHeight;
+  body.querySelectorAll(".adm-ast-starter").forEach((b) => b.addEventListener("click", () => askAdmAssistant(b.dataset.q)));
+}
+
+async function askAdmAssistant(question) {
+  if (!question || admAssistant.busy || !navigator.onLine) return;
+  admAssistant.messages.push({ isUser: true, text: question });
+  admAssistant.busy = true;
+  renderAdmAssistantBody();
+  try {
+    const token = await getAdmToken();
+    const orgId = typeof activeOrgId === "function" ? activeOrgId() : "";
+    const resp = await fetch(`${admAssistant.serverUrl}/assistant/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token || ""}` },
+      body: JSON.stringify({ question, orgId: orgId || null, crossRoom: true })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok) {
+      if (data.quota) admAssistant.quota = data.quota;
+      admAssistant.messages.push({ isUser: false, text: data.answer || "No response." });
+      await refreshAdmQuota();
+    } else {
+      admAssistant.messages.push({ isUser: false, text: data.message || `Error (${resp.status})` });
+    }
+  } catch {
+    admAssistant.messages.push({ isUser: false, text: "Could not reach Ledger Server." });
+  } finally {
+    admAssistant.busy = false;
+    renderAdmAssistantBody();
+  }
+}
+
+document.getElementById("adm-assistant-fab")?.addEventListener("click", async () => {
+  if (!navigator.onLine) {
+    alert("Ledger Assistant needs an internet connection.");
+    return;
+  }
+  const sheet = document.getElementById("adm-assistant-sheet");
+  if (!sheet) return;
+  admAssistant.open = sheet.classList.contains("hidden");
+  sheet.classList.toggle("hidden", !admAssistant.open);
+  if (admAssistant.open) {
+    await refreshAdmQuota();
+    renderAdmAssistantBody();
+  }
+});
+document.getElementById("adm-assistant-close")?.addEventListener("click", () => {
+  admAssistant.open = false;
+  document.getElementById("adm-assistant-sheet")?.classList.add("hidden");
+});
+document.getElementById("adm-assistant-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const inp = document.getElementById("adm-assistant-input");
+  const q = (inp?.value || "").trim();
+  if (!q) return;
+  inp.value = "";
+  askAdmAssistant(q);
+});
+window.addEventListener("online", updateAdmAssistantFab);
+window.addEventListener("offline", updateAdmAssistantFab);
+updateAdmAssistantFab();
