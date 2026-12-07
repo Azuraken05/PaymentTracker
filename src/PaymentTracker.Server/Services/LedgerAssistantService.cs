@@ -36,12 +36,20 @@ public sealed record AssistantCallOutcome(
 public sealed class LedgerAssistantService
 {
     private sealed record CachedAnswer(AssistantAskResponse Response, DateTime ExpiresUtc);
+    private sealed record FirestoreWorkspaceSnapshot(
+        List<Room> Rooms,
+        List<Section> Sections,
+        List<Payment> Payments,
+        List<Expense> Expenses,
+        List<Disbursement> Disbursements,
+        List<RosterStudent> Roster);
 
     private readonly ServerDatabase _db;
     private readonly AssistantOptions _options;
     private readonly ILlmProvider _llm;
     private readonly IEmbeddingProvider _embedder;
     private readonly IFeatureGate _featureGate;
+    private readonly IHttpClientFactory _httpFactory;
     private readonly ConcurrentDictionary<string, CachedAnswer> _cache = new(StringComparer.Ordinal);
 
     public LedgerAssistantService(
@@ -49,13 +57,15 @@ public sealed class LedgerAssistantService
         IOptions<AssistantOptions> options,
         ILlmProvider llm,
         IEmbeddingProvider embedder,
-        IFeatureGate featureGate)
+        IFeatureGate featureGate,
+        IHttpClientFactory httpFactory)
     {
         _db = db;
         _options = options.Value;
         _llm = llm;
         _embedder = embedder;
         _featureGate = featureGate;
+        _httpFactory = httpFactory;
     }
 
     public async Task<(int StatusCode, AssistantQuotaInfo Quota, string? ErrorMessage)> GetQuotaAsync(
@@ -143,7 +153,8 @@ public sealed class LedgerAssistantService
             return new AssistantCallOutcome(200, cached.Response with { FromCache = true });
         }
 
-        var aggregates = await ComputeAggregatesAsync(effectiveRoomIds, ct);
+        var fbSnap = await LoadFirestoreWorkspaceAsync(caller, ct);
+        var aggregates = await ComputeAggregatesAsync(effectiveRoomIds, fbSnap, ct);
         var citations = new List<AssistantCitation>(aggregates.Citations);
         var contextBuilder = new StringBuilder();
         contextBuilder.AppendLine("=== EXACT DETERMINISTIC LEDGER AGGREGATES ===");
@@ -151,7 +162,7 @@ public sealed class LedgerAssistantService
 
         if (route != AssistantRouteType.Aggregate)
         {
-            var retrieved = await RetrieveRelevantRowsAsync(req.Question, ctx.EffectiveOrgId, effectiveRoomIds, ct);
+            var retrieved = await RetrieveRelevantRowsAsync(req.Question, ctx.EffectiveOrgId, effectiveRoomIds, fbSnap, ct);
             if (retrieved.RowsText.Count > 0)
             {
                 contextBuilder.AppendLine();
@@ -382,6 +393,22 @@ public sealed class LedgerAssistantService
             }
         }
 
+        // Include Firebase userWorkspaces rooms when authenticated with a Firebase ID token
+        var fbWorkspace = await LoadFirestoreWorkspaceAsync(caller, ct);
+        if (fbWorkspace is not null)
+        {
+            foreach (var fbRoom in fbWorkspace.Rooms.Where(r => !r.IsDeleted))
+            {
+                if (candidateRooms.Any(c => string.Equals(c.RoomId, fbRoom.Id, StringComparison.Ordinal))) continue;
+                var rOrg = fbRoom.OrgId ?? string.Empty;
+                if (!isPlatformAdmin && !string.IsNullOrWhiteSpace(rOrg) && !string.Equals(rOrg, effectiveOrgId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                candidateRooms.Add((fbRoom.Id, rOrg, RoomRole.Owner));
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(requestedRoomId))
         {
             var match = candidateRooms.FirstOrDefault(x => string.Equals(x.RoomId, requestedRoomId.Trim(), StringComparison.Ordinal));
@@ -538,9 +565,10 @@ public sealed class LedgerAssistantService
 
     private async Task<(string SummaryText, List<AssistantCitation> Citations)> ComputeAggregatesAsync(
         IReadOnlyList<string> roomIds,
+        FirestoreWorkspaceSnapshot? fbSnap,
         CancellationToken ct)
     {
-        if (roomIds.Count == 0)
+        if (roomIds.Count == 0 && (fbSnap is null || fbSnap.Rooms.Count == 0))
         {
             return ("No synced rooms found in your active scope. Total collections: ₱0.00.", []);
         }
@@ -553,54 +581,86 @@ public sealed class LedgerAssistantService
         var disbursements = new List<Disbursement>();
         var roster = new List<RosterStudent>();
 
-        var roomParams = string.Join(",", roomIds.Select((_, idx) => $"$r{idx}"));
-        await using (var rCmd = conn.CreateCommand())
+        if (roomIds.Count > 0)
         {
-            rCmd.CommandText = $"SELECT Id, RoomJson FROM Rooms WHERE Id IN ({roomParams}) AND IsDeleted = 0;";
-            for (var i = 0; i < roomIds.Count; i++) rCmd.Parameters.AddWithValue($"$r{i}", roomIds[i]);
-            await using var rr = await rCmd.ExecuteReaderAsync(ct);
-            while (await rr.ReadAsync(ct))
+            var roomParams = string.Join(",", roomIds.Select((_, idx) => $"$r{idx}"));
+            await using (var rCmd = conn.CreateCommand())
             {
-                try
+                rCmd.CommandText = $"SELECT Id, RoomJson FROM Rooms WHERE Id IN ({roomParams}) AND IsDeleted = 0;";
+                for (var i = 0; i < roomIds.Count; i++) rCmd.Parameters.AddWithValue($"$r{i}", roomIds[i]);
+                await using var rr = await rCmd.ExecuteReaderAsync(ct);
+                while (await rr.ReadAsync(ct))
                 {
-                    var rm = JsonSerializer.Deserialize<Room>(rr.GetString(1));
-                    if (rm is not null) roomNames[rm.Id] = rm.Name;
+                    try
+                    {
+                        var rm = JsonSerializer.Deserialize<Room>(rr.GetString(1));
+                        if (rm is not null) roomNames[rm.Id] = rm.Name;
+                    }
+                    catch { }
                 }
-                catch { }
+            }
+
+            await using (var recCmd = conn.CreateCommand())
+            {
+                recCmd.CommandText = $"SELECT EntityType, PayloadJson FROM RoomRecords WHERE RoomId IN ({roomParams}) AND IsDeleted = 0;";
+                for (var i = 0; i < roomIds.Count; i++) recCmd.Parameters.AddWithValue($"$r{i}", roomIds[i]);
+                await using var rr = await recCmd.ExecuteReaderAsync(ct);
+                while (await rr.ReadAsync(ct))
+                {
+                    var type = rr.GetString(0);
+                    var json = rr.GetString(1);
+                    try
+                    {
+                        switch (type)
+                        {
+                            case "Section":
+                                if (JsonSerializer.Deserialize<Section>(json) is { } s) sections.Add(s);
+                                break;
+                            case "Payment":
+                                if (JsonSerializer.Deserialize<Payment>(json) is { } p) payments.Add(p);
+                                break;
+                            case "Expense":
+                                if (JsonSerializer.Deserialize<Expense>(json) is { } e) expenses.Add(e);
+                                break;
+                            case "Disbursement":
+                                if (JsonSerializer.Deserialize<Disbursement>(json) is { } d) disbursements.Add(d);
+                                break;
+                            case "RosterStudent":
+                                if (JsonSerializer.Deserialize<RosterStudent>(json) is { } rs) roster.Add(rs);
+                                break;
+                        }
+                    }
+                    catch { }
+                }
             }
         }
 
-        await using (var recCmd = conn.CreateCommand())
+        if (fbSnap is not null)
         {
-            recCmd.CommandText = $"SELECT EntityType, PayloadJson FROM RoomRecords WHERE RoomId IN ({roomParams}) AND IsDeleted = 0;";
-            for (var i = 0; i < roomIds.Count; i++) recCmd.Parameters.AddWithValue($"$r{i}", roomIds[i]);
-            await using var rr = await recCmd.ExecuteReaderAsync(ct);
-            while (await rr.ReadAsync(ct))
+            var roomFilter = roomIds.Count > 0 ? roomIds.ToHashSet(StringComparer.Ordinal) : null;
+            foreach (var rm in fbSnap.Rooms.Where(r => !r.IsDeleted && (roomFilter is null || roomFilter.Contains(r.Id))))
             {
-                var type = rr.GetString(0);
-                var json = rr.GetString(1);
-                try
-                {
-                    switch (type)
-                    {
-                        case "Section":
-                            if (JsonSerializer.Deserialize<Section>(json) is { } s) sections.Add(s);
-                            break;
-                        case "Payment":
-                            if (JsonSerializer.Deserialize<Payment>(json) is { } p) payments.Add(p);
-                            break;
-                        case "Expense":
-                            if (JsonSerializer.Deserialize<Expense>(json) is { } e) expenses.Add(e);
-                            break;
-                        case "Disbursement":
-                            if (JsonSerializer.Deserialize<Disbursement>(json) is { } d) disbursements.Add(d);
-                            break;
-                        case "RosterStudent":
-                            if (JsonSerializer.Deserialize<RosterStudent>(json) is { } rs) roster.Add(rs);
-                            break;
-                    }
-                }
-                catch { }
+                roomNames.TryAdd(rm.Id, rm.Name);
+            }
+            foreach (var s in fbSnap.Sections.Where(x => !x.IsDeleted && (roomFilter is null || roomFilter.Contains(x.RoomId))))
+            {
+                if (!sections.Any(y => y.Id == s.Id)) sections.Add(s);
+            }
+            foreach (var p in fbSnap.Payments.Where(x => !x.IsDeleted && (roomFilter is null || roomFilter.Contains(x.RoomId))))
+            {
+                if (!payments.Any(y => y.Id == p.Id)) payments.Add(p);
+            }
+            foreach (var e in fbSnap.Expenses.Where(x => !x.IsDeleted && (roomFilter is null || roomFilter.Contains(x.RoomId))))
+            {
+                if (!expenses.Any(y => y.Id == e.Id)) expenses.Add(e);
+            }
+            foreach (var d in fbSnap.Disbursements.Where(x => !x.IsDeleted && (roomFilter is null || roomFilter.Contains(x.RoomId))))
+            {
+                if (!disbursements.Any(y => y.Id == d.Id)) disbursements.Add(d);
+            }
+            foreach (var r in fbSnap.Roster.Where(x => !x.IsDeleted && (roomFilter is null || roomFilter.Contains(x.RoomId))))
+            {
+                if (!roster.Any(y => y.Id == r.Id)) roster.Add(r);
             }
         }
 
@@ -681,9 +741,10 @@ public sealed class LedgerAssistantService
         string question,
         string effectiveOrgId,
         IReadOnlyList<string> roomIds,
+        FirestoreWorkspaceSnapshot? fbSnap,
         CancellationToken ct)
     {
-        if (roomIds.Count == 0) return ([], []);
+        if (roomIds.Count == 0 && (fbSnap is null || fbSnap.Rooms.Count == 0)) return ([], []);
 
         float[] qVec = Array.Empty<float>();
         try
@@ -692,49 +753,71 @@ public sealed class LedgerAssistantService
         }
         catch { }
 
-        await using var conn = await _db.OpenConnectionAsync(ct);
-        var roomParams = string.Join(",", roomIds.Select((_, idx) => $"$r{idx}"));
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"SELECT RoomId, SectionId, EntityType, EntityId, Label, ContentText, VectorJson FROM AssistantVectors WHERE RoomId IN ({roomParams});";
-        for (var i = 0; i < roomIds.Count; i++) cmd.Parameters.AddWithValue($"$r{i}", roomIds[i]);
-
+        var scored = new List<(double Score, string RoomId, string SectionId, string EntityType, string EntityId, string Label, string ContentText)>();
         var qTerms = question.ToLowerInvariant()
             .Split([' ', '?', '.', ',', '!', ':', ';'], StringSplitOptions.RemoveEmptyEntries)
             .Where(t => t.Length >= 2)
             .ToArray();
 
-        var scored = new List<(double Score, string RoomId, string SectionId, string EntityType, string EntityId, string Label, string ContentText)>();
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        while (await r.ReadAsync(ct))
+        if (roomIds.Count > 0)
         {
-            var rId = r.GetString(0);
-            var sId = r.GetString(1);
-            var type = r.GetString(2);
-            var eId = r.GetString(3);
-            var label = r.GetString(4);
-            var text = r.GetString(5);
-            var vecJson = r.GetString(6);
+            await using var conn = await _db.OpenConnectionAsync(ct);
+            var roomParams = string.Join(",", roomIds.Select((_, idx) => $"$r{idx}"));
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"SELECT RoomId, SectionId, EntityType, EntityId, Label, ContentText, VectorJson FROM AssistantVectors WHERE RoomId IN ({roomParams});";
+            for (var i = 0; i < roomIds.Count; i++) cmd.Parameters.AddWithValue($"$r{i}", roomIds[i]);
 
-            double score = 0;
-            if (qVec.Length > 0 && !string.IsNullOrWhiteSpace(vecJson) && vecJson != "[]")
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
             {
-                try
+                var rId = r.GetString(0);
+                var sId = r.GetString(1);
+                var type = r.GetString(2);
+                var eId = r.GetString(3);
+                var label = r.GetString(4);
+                var text = r.GetString(5);
+                var vecJson = r.GetString(6);
+
+                double score = 0;
+                if (qVec.Length > 0 && !string.IsNullOrWhiteSpace(vecJson) && vecJson != "[]")
                 {
-                    var rowVec = JsonSerializer.Deserialize<float[]>(vecJson);
-                    if (rowVec is not null && rowVec.Length == qVec.Length)
+                    try
                     {
-                        score += CosineSimilarity(qVec, rowVec);
+                        var rowVec = JsonSerializer.Deserialize<float[]>(vecJson);
+                        if (rowVec is not null && rowVec.Length == qVec.Length)
+                        {
+                            score += CosineSimilarity(qVec, rowVec);
+                        }
                     }
+                    catch { }
                 }
-                catch { }
-            }
 
-            var lower = text.ToLowerInvariant();
-            foreach (var term in qTerms)
-            {
-                if (lower.Contains(term)) score += 0.25;
+                var lower = text.ToLowerInvariant();
+                foreach (var term in qTerms)
+                {
+                    if (lower.Contains(term)) score += 0.25;
+                }
+                scored.Add((score, rId, sId, type, eId, label, text));
             }
-            scored.Add((score, rId, sId, type, eId, label, text));
+        }
+
+        if (scored.Count == 0 && fbSnap is not null)
+        {
+            var roomFilter = roomIds.Count > 0 ? roomIds.ToHashSet(StringComparer.Ordinal) : null;
+            foreach (var p in fbSnap.Payments.Where(x => !x.IsDeleted && (roomFilter is null || roomFilter.Contains(x.RoomId))))
+            {
+                var text = $"Payment {p.ReceiptNo} | Folder {p.SectionName} | Purpose {p.Purpose} | Amount {CurrencyFormatter.FormatPhp(p.Amount)} | Mode {p.PaymentMode} | Status {p.Status}";
+                var lower = text.ToLowerInvariant();
+                var score = qTerms.Sum(t => lower.Contains(t) ? 0.25 : 0.0) + 0.05;
+                scored.Add((score, p.RoomId, p.SectionId, "Payment", p.Id, $"{p.ReceiptNo} ({CurrencyFormatter.FormatPhp(p.Amount)})", text));
+            }
+            foreach (var s in fbSnap.Sections.Where(x => !x.IsDeleted && (roomFilter is null || roomFilter.Contains(x.RoomId))))
+            {
+                var text = $"Folder {s.Name} | Description {s.Description} | TargetFee {CurrencyFormatter.FormatPhp(s.TargetFeeAmount)}";
+                var lower = text.ToLowerInvariant();
+                var score = qTerms.Sum(t => lower.Contains(t) ? 0.25 : 0.0) + 0.05;
+                scored.Add((score, s.RoomId, s.Id, "Section", s.Id, $"Folder: {s.Name}", text));
+            }
         }
 
         var top = scored.OrderByDescending(x => x.Score).Take(Math.Max(1, _options.TopK)).ToList();
@@ -815,6 +898,75 @@ public sealed class LedgerAssistantService
             chg.Parameters.AddWithValue("$now", now);
             await chg.ExecuteNonQueryAsync(ct);
         }
+    }
+
+    private async Task<FirestoreWorkspaceSnapshot?> LoadFirestoreWorkspaceAsync(ClaimsPrincipal caller, CancellationToken ct)
+    {
+        var fbToken = caller.FindFirstValue("firebase_id_token");
+        var uid = JwtTokenService.GetUserId(caller);
+        var projectId = DotEnvLoader.Get("FIREBASE_PROJECT_ID");
+        if (string.IsNullOrWhiteSpace(fbToken) || string.IsNullOrWhiteSpace(uid) || string.IsNullOrWhiteSpace(projectId))
+        {
+            return null;
+        }
+
+        var snap = new FirestoreWorkspaceSnapshot([], [], [], [], [], []);
+        try
+        {
+            var client = _httpFactory.CreateClient();
+            var url = $"https://firestore.googleapis.com/v1/projects/{Uri.EscapeDataString(projectId)}/databases/(default)/documents/userWorkspaces/{Uri.EscapeDataString(uid)}/items?pageSize=300";
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", fbToken);
+            using var resp = await client.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return snap;
+
+            var raw = await resp.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(raw);
+            if (!doc.RootElement.TryGetProperty("documents", out var docs) || docs.ValueKind != JsonValueKind.Array)
+            {
+                return snap;
+            }
+
+            foreach (var d in docs.EnumerateArray())
+            {
+                if (!d.TryGetProperty("fields", out var fields)) continue;
+                var type = fields.TryGetProperty("entityType", out var et) && et.TryGetProperty("stringValue", out var ets) ? ets.GetString() : null;
+                var json = fields.TryGetProperty("payloadJson", out var pj) && pj.TryGetProperty("stringValue", out var pjs) ? pjs.GetString() : null;
+                if (string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(json)) continue;
+
+                try
+                {
+                    switch (type)
+                    {
+                        case "Room":
+                            if (JsonSerializer.Deserialize<Room>(json) is { } r) snap.Rooms.Add(r);
+                            break;
+                        case "Section":
+                            if (JsonSerializer.Deserialize<Section>(json) is { } s) snap.Sections.Add(s);
+                            break;
+                        case "Payment":
+                            if (JsonSerializer.Deserialize<Payment>(json) is { } p) snap.Payments.Add(p);
+                            break;
+                        case "Expense":
+                            if (JsonSerializer.Deserialize<Expense>(json) is { } e) snap.Expenses.Add(e);
+                            break;
+                        case "Disbursement":
+                            if (JsonSerializer.Deserialize<Disbursement>(json) is { } db) snap.Disbursements.Add(db);
+                            break;
+                        case "RosterStudent":
+                            if (JsonSerializer.Deserialize<RosterStudent>(json) is { } rs) snap.Roster.Add(rs);
+                            break;
+                    }
+                }
+                catch { }
+            }
+        }
+        catch
+        {
+            // Keep partial/empty snapshot
+        }
+
+        return snap;
     }
 
     private static double CosineSimilarity(float[] a, float[] b)

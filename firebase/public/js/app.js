@@ -19,7 +19,7 @@ import {
   validateIdentity,
   verifyPaymentSignature,
   verifyTurnoverSignature
-} from "./crypto.js?v=6";
+} from "./crypto.js?v=7";
 import {
   appendChangeLog,
   compressImageFile,
@@ -1240,7 +1240,7 @@ function openPaymentModal(room, sec, prefillStudent = null) {
         <button type="button" class="seg-btn" id="mp-tab-bulk">Bulk Split</button>
       </div>
     </div>
-    <form id="mdl-pay-form" class="stack">
+    <form id="mdl-pay-form" class="stack" novalidate>
       <div id="mp-single-payer" class="stack">
         <div class="grid-2">
           <div class="field"><label class="field-label">First Name</label><div class="input-box"><input type="text" id="mp-fn" value="${esc(prefillStudent?.FirstName || "")}" /></div></div>
@@ -1429,11 +1429,16 @@ function openPaymentModal(room, sec, prefillStudent = null) {
   document.getElementById("mdl-pay-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = document.getElementById("mp-err");
+    const submitBtn = document.getElementById("mp-submit");
     errEl.classList.add("hidden");
+    const showPayErr = (msg) => {
+      errEl.textContent = msg;
+      errEl.classList.remove("hidden");
+    };
 
     const workingItems = items.length ? [...items] : [buildItemFromPicker()].filter(Boolean);
     if (!workingItems.length) {
-      errEl.textContent = "Add at least one line item with price > 0."; errEl.classList.remove("hidden"); return;
+      showPayErr("Add at least one line item with price > 0."); return;
     }
 
     const amount = workingItems.reduce((s, x) => s + Number(x.LineTotal || 0), 0);
@@ -1445,10 +1450,10 @@ function openPaymentModal(room, sec, prefillStudent = null) {
 
     if (mode.toLowerCase() !== "cash") {
       if (room.RequireProofPhotoForOnline && !hasProof) {
-        errEl.textContent = "This room requires a proof screenshot for online payments."; errEl.classList.remove("hidden"); return;
+        showPayErr("This room requires a proof screenshot for online payments."); return;
       }
       if (!refId && !hasProof) {
-        errEl.textContent = "For online payments, enter a Reference/Transaction ID or attach a Proof Image."; errEl.classList.remove("hidden"); return;
+        showPayErr("For online payments, enter a Reference/Transaction ID or attach a Proof Image."); return;
       }
     }
 
@@ -1458,102 +1463,119 @@ function openPaymentModal(room, sec, prefillStudent = null) {
 
     const validatedPayers = [];
     for (const py of payersToIssue) {
-      if (!py.fn || !py.ln) { errEl.textContent = "First Name and Last Name are required for every payer."; errEl.classList.remove("hidden"); return; }
+      if (!py.fn || !py.ln) { showPayErr("First Name and Last Name are required for every payer."); return; }
       const snRes = validateIdentity(py.snRaw, policy);
-      if (!snRes.valid) { errEl.textContent = snRes.error; errEl.classList.remove("hidden"); return; }
+      if (!snRes.valid) { showPayErr(snRes.error); return; }
       validatedPayers.push({ ...py, snNorm: snRes.normalized });
     }
 
-    const secret = (await getSecret(room.Id)) || randomHex(32);
-    await setSecret(room.Id, secret);
-    const ticks = nowTicksPair();
-    const actor = actorMeta();
-    const secPays = state.cash.payments.filter((p) => p.SectionId === sec.Id);
-    const batchId = isBulk ? crypto.randomUUID() : null;
-    const batchNo = isBulk ? generateBatchReceiptNo(room.ReceiptPrefix) : null;
-    const issuedPayments = [];
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Issuing...";
+    }
 
-    for (const vp of validatedPayers) {
-      const dup = findDuplicatePayment(secPays, sec.Id, vp.snNorm, vp.fn, vp.ln, itemDupKey, 0);
-      let overrideReason = null;
-      if (dup.hasDuplicate) {
-        const reason = prompt(`Duplicate item payment detected for ${vp.fn} ${vp.ln} (${dup.existing.ReceiptNo}). Enter override reason (or Cancel):`);
-        if (!reason || reason.trim().length < 4) return;
-        overrideReason = reason.trim();
+    try {
+      const secret = (await getSecret(room.Id)) || randomHex(32);
+      await setSecret(room.Id, secret);
+      const ticks = nowTicksPair();
+      const actor = actorMeta();
+      const secPays = state.cash.payments.filter((p) => p.SectionId === sec.Id);
+      const batchId = isBulk ? crypto.randomUUID() : null;
+      const batchNo = isBulk ? generateBatchReceiptNo(room.ReceiptPrefix) : null;
+      const issuedPayments = [];
+
+      for (const vp of validatedPayers) {
+        const dup = findDuplicatePayment(secPays, sec.Id, vp.snNorm, vp.fn, vp.ln, itemDupKey, 0);
+        let overrideReason = null;
+        if (dup.hasDuplicate) {
+          const reason = prompt(`Duplicate item payment detected for ${vp.fn} ${vp.ln} (${dup.existing.ReceiptNo}). Enter override reason (min 4 chars):`);
+          if (!reason || reason.trim().length < 4) {
+            showPayErr("Duplicate payment requires an override reason (at least 4 characters).");
+            return;
+          }
+          overrideReason = reason.trim();
+        }
+        const remaining = targetFee > amount ? targetFee - amount : 0;
+        const payment = {
+          Id: crypto.randomUUID(),
+          CreatedAt: ticks.num,
+          UpdatedAt: ticks.num,
+          SyncState: 0,
+          IsDeleted: false,
+          RoomId: room.Id,
+          SectionId: sec.Id,
+          SectionName: sec.Name,
+          BatchId: batchId,
+          BatchReceiptNo: batchNo,
+          ReceiptNo: generateReceiptNo(room.ReceiptPrefix),
+          FirstName: vp.fn,
+          LastName: vp.ln,
+          StudentNumber: vp.snNorm,
+          StudentIdentityKey: buildStudentIdentityKey(sec.Id, vp.snNorm, vp.fn, vp.ln, itemDupKey, 0),
+          Purpose: purpose,
+          Items: workingItems.map((x) => ({ ...x })),
+          Amount: amount,
+          AmountDue: targetFee > 0 ? targetFee : amount,
+          RemainingBalance: remaining,
+          PaymentMode: mode,
+          ReferenceNumber: refId || null,
+          LocalProofPath: localProofDataUrl,
+          RemoteProofUrl: uploadedProofUrl,
+          Status: remaining > 0 ? 1 : 0,
+          DuplicateOverrideReason: overrideReason,
+          Signature: "",
+          ActorUserId: actor.id,
+          ActorName: actor.name,
+          ActorRole: actor.role
+        };
+        payment.Signature = await computePaymentSignature(secret, payment);
+        await saveWorkspaceItem("payments", payment);
+        await addAudit(room.Id, sec.Id, sec.Name, payment.ReceiptNo, "PAYMENT_RECORDED", `Issued ${payment.ReceiptNo} to ${vp.fn} ${vp.ln} (${formatPhp(amount)}, ${mode}).`);
+        await appendChangeLog({ entityType: "Payment", entityId: payment.Id, operation: "Create", afterObj: { ReceiptNo: payment.ReceiptNo, Student: `${vp.fn} ${vp.ln}`, Amount: amount, Items: workingItems.length }, changedFields: ["ReceiptNo", "Amount", "Items"], actorName: actor.name, actorRole: "Owner", roomId: room.Id });
+        issuedPayments.push(payment);
       }
-      const remaining = targetFee > amount ? targetFee - amount : 0;
-      const payment = {
-        Id: crypto.randomUUID(),
-        CreatedAt: ticks.num,
-        UpdatedAt: ticks.num,
-        SyncState: 0,
-        IsDeleted: false,
-        RoomId: room.Id,
-        SectionId: sec.Id,
-        SectionName: sec.Name,
-        BatchId: batchId,
-        BatchReceiptNo: batchNo,
-        ReceiptNo: generateReceiptNo(room.ReceiptPrefix),
-        FirstName: vp.fn,
-        LastName: vp.ln,
-        StudentNumber: vp.snNorm,
-        StudentIdentityKey: buildStudentIdentityKey(sec.Id, vp.snNorm, vp.fn, vp.ln, itemDupKey, 0),
-        Purpose: purpose,
-        Items: workingItems.map((x) => ({ ...x })),
-        Amount: amount,
-        AmountDue: targetFee > 0 ? targetFee : amount,
-        RemainingBalance: remaining,
-        PaymentMode: mode,
-        ReferenceNumber: refId || null,
-        LocalProofPath: localProofDataUrl,
-        RemoteProofUrl: uploadedProofUrl,
-        Status: remaining > 0 ? 1 : 0,
-        DuplicateOverrideReason: overrideReason,
-        Signature: "",
-        ActorUserId: actor.id,
-        ActorName: actor.name,
-        ActorRole: actor.role
-      };
-      payment.Signature = await computePaymentSignature(secret, payment);
-      await saveWorkspaceItem("payments", payment);
-      await addAudit(room.Id, sec.Id, sec.Name, payment.ReceiptNo, "PAYMENT_RECORDED", `Issued ${payment.ReceiptNo} to ${vp.fn} ${vp.ln} (${formatPhp(amount)}, ${mode}).`);
-      await appendChangeLog({ entityType: "Payment", entityId: payment.Id, operation: "Create", afterObj: { ReceiptNo: payment.ReceiptNo, Student: `${vp.fn} ${vp.ln}`, Amount: amount, Items: workingItems.length }, changedFields: ["ReceiptNo", "Amount", "Items"], actorName: actor.name, actorRole: "Owner", roomId: room.Id });
-      issuedPayments.push(payment);
-    }
 
-    if (isBulk && batchId) {
-      const payerLabel = document.getElementById("mp-batch-payer").value.trim() || "Group Payer";
-      await idbPut("paymentBatches", { Id: batchId, BatchReceiptNo: batchNo, RoomId: room.Id, SectionId: sec.Id, PayerName: payerLabel, PlayerCount: issuedPayments.length, TotalAmount: amount * issuedPayments.length, PaymentMode: mode, CreatedAt: ticks.num, IsDeleted: false });
-      await addAudit(room.Id, sec.Id, sec.Name, batchNo, "BATCH_PAYMENT_CREATED", `Issued ${issuedPayments.length} unique split receipts (${formatPhp(amount * issuedPayments.length)} total).`);
-    }
+      if (isBulk && batchId) {
+        const payerLabel = document.getElementById("mp-batch-payer").value.trim() || "Group Payer";
+        await idbPut("paymentBatches", { Id: batchId, BatchReceiptNo: batchNo, RoomId: room.Id, SectionId: sec.Id, PayerName: payerLabel, PlayerCount: issuedPayments.length, TotalAmount: amount * issuedPayments.length, PaymentMode: mode, CreatedAt: ticks.num, IsDeleted: false });
+        await addAudit(room.Id, sec.Id, sec.Name, batchNo, "BATCH_PAYMENT_CREATED", `Issued ${issuedPayments.length} unique split receipts (${formatPhp(amount * issuedPayments.length)} total).`);
+      }
 
-    await reloadData();
-    closeModal();
-    if (issuedPayments.length === 1) {
-      openReceiptModal(room, sec, issuedPayments[0]);
-    } else {
-      showModal(`
-        <h3 style="margin-top:0;">Issued ${issuedPayments.length} Unique Split Receipts</h3>
-        <div class="muted small" style="margin-bottom:10px;">Batch: <span class="mono">${esc(batchNo)}</span> · Each player received an independently signed QR receipt.</div>
-        <div class="stack">
-          ${issuedPayments.map((ip, i) => `
-            <div class="row-between card" style="padding:10px 12px;">
-              <div><strong>${esc(`${ip.FirstName} ${ip.LastName}`)}</strong><div class="mono small muted">${esc(ip.ReceiptNo)}</div></div>
-              <div class="row-gap">
-                <strong class="mono">${formatPhp(ip.Amount)}</strong>
-                <button type="button" class="btn btn-secondary btn-sm" data-batch-open="${i}">QR / PNG</button>
-              </div>
-            </div>`).join("")}
-        </div>
-        <div style="margin-top:14px;text-align:right;"><button type="button" class="btn btn-primary" id="mb-done">Done</button></div>
-      `);
-      document.getElementById("mb-done")?.addEventListener("click", closeModal);
-      document.querySelectorAll("[data-batch-open]").forEach((b) => b.addEventListener("click", () => {
-        const payObj = issuedPayments[Number(b.getAttribute("data-batch-open"))];
-        openReceiptModal(room, sec, payObj);
-      }));
+      await reloadData();
+      closeModal();
+      if (issuedPayments.length === 1) {
+        openReceiptModal(room, sec, issuedPayments[0]);
+      } else {
+        showModal(`
+          <h3 style="margin-top:0;">Issued ${issuedPayments.length} Unique Split Receipts</h3>
+          <div class="muted small" style="margin-bottom:10px;">Batch: <span class="mono">${esc(batchNo)}</span> · Each player received an independently signed QR receipt.</div>
+          <div class="stack">
+            ${issuedPayments.map((ip, i) => `
+              <div class="row-between card" style="padding:10px 12px;">
+                <div><strong>${esc(`${ip.FirstName} ${ip.LastName}`)}</strong><div class="mono small muted">${esc(ip.ReceiptNo)}</div></div>
+                <div class="row-gap">
+                  <strong class="mono">${formatPhp(ip.Amount)}</strong>
+                  <button type="button" class="btn btn-secondary btn-sm" data-batch-open="${i}">QR / PNG</button>
+                </div>
+              </div>`).join("")}
+          </div>
+          <div style="margin-top:14px;text-align:right;"><button type="button" class="btn btn-primary" id="mb-done">Done</button></div>
+        `);
+        document.getElementById("mb-done")?.addEventListener("click", closeModal);
+        document.querySelectorAll("[data-batch-open]").forEach((b) => b.addEventListener("click", () => {
+          const payObj = issuedPayments[Number(b.getAttribute("data-batch-open"))];
+          openReceiptModal(room, sec, payObj);
+        }));
+      }
+      renderFolderDetail(document.getElementById("main-content"), room, sec.Id);
+    } catch (err) {
+      showPayErr(err?.message || "Failed to issue QR receipt. Please try again.");
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = isBulk ? "Issue Split QR Receipts" : "Issue QR Receipt";
+      }
     }
-    renderFolderDetail(document.getElementById("main-content"), room, sec.Id);
   });
 }
 
@@ -2493,7 +2515,8 @@ function openRoomSwitcherModal() {
 const assistantState = {
   open: false,
   busy: false,
-  serverUrl: (localStorage.getItem("pt_server_url") || "").trim(),
+  editingServer: false,
+  serverUrl: (localStorage.getItem("pt_server_url") || "http://localhost:5210").trim(),
   quota: null,
   messages: []
 };
@@ -2561,19 +2584,27 @@ function renderAssistantBody() {
     body.innerHTML = `<div class="error-banner">Ledger Assistant needs an internet connection.</div>`;
     return;
   }
-  if (!assistantState.serverUrl) {
+  if (!assistantState.serverUrl || assistantState.editingServer) {
     body.innerHTML = `
       <div class="card stack" style="padding:12px;gap:8px;">
         <strong class="small">Connect Ledger Server (RAG API)</strong>
         <div class="small muted">To keep Groq &amp; Gemini API keys strictly server-side, enter your running PaymentTracker.Server URL (e.g. <code>http://localhost:5210</code>):</div>
         <input id="assistant-srv-input" class="input-box" style="min-height:38px;padding:6px 10px;" placeholder="http://localhost:5210" value="${esc(assistantState.serverUrl)}" />
-        <button type="button" class="btn btn-accent btn-sm" id="assistant-srv-save">Save Server URL</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-accent btn-sm" id="assistant-srv-save">Save Server URL</button>
+          ${assistantState.serverUrl ? `<button type="button" class="btn btn-secondary btn-sm" id="assistant-srv-cancel">Cancel</button>` : ""}
+        </div>
       </div>`;
     document.getElementById("assistant-srv-save")?.addEventListener("click", async () => {
       const val = (document.getElementById("assistant-srv-input")?.value || "").trim().replace(/\/$/, "");
       assistantState.serverUrl = val;
+      assistantState.editingServer = false;
       localStorage.setItem("pt_server_url", val);
       await refreshAssistantQuota();
+      renderAssistantBody();
+    });
+    document.getElementById("assistant-srv-cancel")?.addEventListener("click", () => {
+      assistantState.editingServer = false;
       renderAssistantBody();
     });
     return;
@@ -2671,6 +2702,10 @@ document.getElementById("assistant-fab")?.addEventListener("click", async () => 
     await refreshAssistantQuota();
     renderAssistantBody();
   }
+});
+document.getElementById("assistant-srv-btn")?.addEventListener("click", () => {
+  assistantState.editingServer = !assistantState.editingServer;
+  renderAssistantBody();
 });
 document.getElementById("assistant-close")?.addEventListener("click", () => {
   assistantState.open = false;

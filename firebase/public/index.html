@@ -174,9 +174,14 @@
           <div style="font-weight:700;font-size:15px;">Ask your ledger</div>
           <div class="small" id="assistant-quota-label" style="opacity:0.84;">Online RAG Assistant</div>
         </div>
-        <button type="button" class="btn btn-secondary btn-sm" id="assistant-close">
-          <span class="material-symbols-rounded" style="font-size:16px;">close</span>
-        </button>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button type="button" class="btn btn-secondary btn-sm" id="assistant-srv-btn" title="Set Ledger Server URL">
+            <span class="material-symbols-rounded" style="font-size:16px;">dns</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="assistant-close">
+            <span class="material-symbols-rounded" style="font-size:16px;">close</span>
+          </button>
+        </div>
       </div>
       <div class="assistant-body" id="assistant-body"></div>
       <form class="assistant-foot" id="assistant-form">
@@ -193,6 +198,6 @@
     <div class="modal-card" id="modal-body"></div>
   </div>
 
-  <script type="module" src="/js/app.js?v=9"></script>
+  <script type="module" src="/js/app.js?v=11"></script>
 </body>
 </html>

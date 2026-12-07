@@ -105,7 +105,7 @@ export function generateTurnoverSlipNo() {
 async function hmacSha256Bytes(secret, message) {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
-    "utf-8",
+    "raw",
     enc.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,

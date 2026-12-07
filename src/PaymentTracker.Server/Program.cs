@@ -54,8 +54,20 @@ builder.Services.AddCors(opts =>
     opts.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
 });
 
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer();
+builder.Services.AddAuthentication(opts =>
+{
+    opts.DefaultScheme = "DualAuth";
+    opts.DefaultChallengeScheme = "DualAuth";
+})
+.AddPolicyScheme("DualAuth", "JWT or Firebase ID Token", opts =>
+{
+    opts.ForwardDefaultSelector = ctx =>
+        FirebaseTokenAuthHandler.LooksLikeFirebaseToken(ctx.Request.Headers.Authorization.ToString())
+            ? "Firebase"
+            : JwtBearerDefaults.AuthenticationScheme;
+})
+.AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, FirebaseTokenAuthHandler>("Firebase", _ => { })
+.AddJwtBearer();
 
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<JwtTokenService, Microsoft.Extensions.Options.IOptions<ServerOptions>>((options, jwt, serverOpts) =>

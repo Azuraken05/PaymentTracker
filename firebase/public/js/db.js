@@ -20,7 +20,7 @@ import {
   query,
   where
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-import { nowTicksPair, sha256Hex, DEFAULT_IDENTITY_POLICY } from "./crypto.js?v=6";
+import { nowTicksPair, sha256Hex, DEFAULT_IDENTITY_POLICY } from "./crypto.js?v=7";
 import { FIREBASE_CONFIG, CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET } from "./env.js?v=8";
 
 export { CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET };

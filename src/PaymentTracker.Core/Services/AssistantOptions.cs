@@ -4,8 +4,8 @@ public sealed class GroqOptions
 {
     public string BaseUrl { get; set; } = "https://api.groq.com/openai/v1";
     public string ApiKey { get; set; } = string.Empty;
-    public string FreeModel { get; set; } = "llama-3.1-8b-instant";
-    public string ProModel { get; set; } = "llama-3.3-70b-versatile";
+    public string FreeModel { get; set; } = "openai/gpt-oss-20b";
+    public string ProModel { get; set; } = "openai/gpt-oss-120b";
     public int MaxTokens { get; set; } = 512;
     public double Temperature { get; set; } = 0.2;
 }
@@ -14,8 +14,8 @@ public sealed class GeminiOptions
 {
     public string BaseUrl { get; set; } = "https://generativelanguage.googleapis.com/v1beta";
     public string ApiKey { get; set; } = string.Empty;
-    public string EmbedModel { get; set; } = "text-embedding-004";
-    public string FallbackEmbedModel { get; set; } = "gemini-embedding-001";
+    public string EmbedModel { get; set; } = "gemini-embedding-001";
+    public string FallbackEmbedModel { get; set; } = "text-embedding-004";
 }
 
 public sealed class AssistantOptions
