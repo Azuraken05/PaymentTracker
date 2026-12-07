@@ -8,9 +8,23 @@ using PaymentTracker.Server.Hubs;
 using PaymentTracker.Server.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+DotEnvLoader.LoadFromAppOrRepoRoot();
 
 builder.Services.Configure<ServerOptions>(builder.Configuration.GetSection("ServerOptions"));
+builder.Services.PostConfigure<ServerOptions>(opts =>
+{
+    var envSecret = DotEnvLoader.Get("SERVER_JWT_SIGNING_SECRET");
+    if (string.IsNullOrWhiteSpace(opts.JwtSigningSecret) && !string.IsNullOrWhiteSpace(envSecret))
+        opts.JwtSigningSecret = envSecret;
+});
 builder.Services.Configure<AdminSeedOptions>(builder.Configuration.GetSection("AdminSeed"));
+builder.Services.PostConfigure<AdminSeedOptions>(opts =>
+{
+    var envEmail = DotEnvLoader.Get("SERVER_ADMIN_EMAIL");
+    var envPw = DotEnvLoader.Get("SERVER_ADMIN_PASSWORD");
+    if (string.IsNullOrWhiteSpace(opts.Email) && !string.IsNullOrWhiteSpace(envEmail)) opts.Email = envEmail;
+    if (string.IsNullOrWhiteSpace(opts.Password) && !string.IsNullOrWhiteSpace(envPw)) opts.Password = envPw;
+});
 
 builder.Services.AddSingleton<ServerDatabase>();
 builder.Services.AddSingleton<JwtTokenService>();
@@ -32,6 +46,7 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
     .Configure<JwtTokenService, Microsoft.Extensions.Options.IOptions<ServerOptions>>((options, jwt, serverOpts) =>
     {
         var cfg = serverOpts.Value;
+        options.MapInboundClaims = false;
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
@@ -59,7 +74,18 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
         };
     });
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(opts =>
+{
+    opts.AddPolicy(AdminTierPolicy.PlatformAdminPolicy, p =>
+        p.RequireAssertion(ctx =>
+            ctx.User.HasClaim(AdminTierPolicy.RoleClaimType, AdminTierPolicy.PlatformAdminRole) ||
+            ctx.User.HasClaim(System.Security.Claims.ClaimTypes.Role, AdminTierPolicy.PlatformAdminRole)));
+    opts.AddPolicy(AdminTierPolicy.CoAdminPolicy, p =>
+        p.RequireAssertion(ctx =>
+            (ctx.User.HasClaim(AdminTierPolicy.RoleClaimType, AdminTierPolicy.CoAdminRole) ||
+             ctx.User.HasClaim(System.Security.Claims.ClaimTypes.Role, AdminTierPolicy.CoAdminRole)) &&
+            !string.IsNullOrWhiteSpace(ctx.User.FindFirst(AdminTierPolicy.OrgIdClaimType)?.Value)));
+});
 
 var app = builder.Build();
 

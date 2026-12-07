@@ -1,0 +1,77 @@
+@page "/cash"
+@inject ILocalWorkspaceStore Store
+@inject ISessionService Session
+@inject LedgerWorkspaceService Workspace
+
+<div class="pt-stack">
+    <h1 style="margin:0;">Cash Count &amp; Turnover</h1>
+    <div class="pt-two-pane">
+        <div class="pt-card pt-stack">
+            <div class="pt-between">
+                <span>Expected Collector Cash</span>
+                <strong class="mono">@CurrencyFormatter.FormatPhp(expected)</strong>
+            </div>
+            @foreach (var d in counts)
+            {
+                <div class="pt-between">
+                    <span>@d.Label</span>
+                    <input class="pt-input mono" style="width:90px;" type="number" min="0" @bind="d.Quantity" />
+                </div>
+            }
+            <div class="pt-between" style="border-top:1px solid var(--outline);padding-top:10px;">
+                <strong>Counted Total</strong>
+                <strong class="mono">@CurrencyFormatter.FormatPhp(CashTurnoverService.SumDenominations(counts))</strong>
+            </div>
+            <button class="pt-btn pt-btn-primary" @onclick="SubmitAsync">Submit Cash Count</button>
+            @if (!string.IsNullOrWhiteSpace(statusMsg))
+            {
+                <div class="pt-pill ok">@statusMsg</div>
+            }
+        </div>
+        <div class="pt-card pt-stack">
+            <strong>Recent Slips (@turnovers.Count)</strong>
+            @foreach (var t in turnovers)
+            {
+                <div class="pt-between">
+                    <div>
+                        <strong class="mono">@t.SlipNo</strong>
+                        <div class="small muted">Counted @CurrencyFormatter.FormatPhp(t.CountedAmount) (Var: @CurrencyFormatter.FormatPhp(t.Variance))</div>
+                    </div>
+                    <span class="pt-pill ok">@t.Status</span>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private Room? room;
+    private List<DenominationCount> counts = CashTurnoverService.CreateEmptyCounts();
+    private decimal expected;
+    private List<CashTurnover> turnovers = [];
+    private string statusMsg = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        room = await Workspace.EnsureDefaultPersonalRoomAsync();
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (room is null) return;
+        var p = await Store.GetPaymentsByRoomAsync(room.Id);
+        var e = await Store.GetExpensesByRoomAsync(room.Id);
+        var d = await Store.GetDisbursementsByRoomAsync(room.Id);
+        turnovers = (await Store.GetTurnoversByRoomAsync(room.Id)).ToList();
+        expected = CashTurnoverService.CalculateCollectorCashOnHand(room.Id, Session.Current.UserId, p, e, turnovers, d);
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (room is null) return;
+        var t = await Workspace.SubmitCashTurnoverAsync(room.Id, counts, "Web cash count");
+        statusMsg = $"Saved slip {t.SlipNo}.";
+        await ReloadAsync();
+    }
+}

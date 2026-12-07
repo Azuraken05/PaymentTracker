@@ -142,28 +142,12 @@ public partial class HomeViewModel : BaseViewModel
         ShowGuestBanner = false;
     }
 
-    [RelayCommand]
-    private async Task UpgradeFromGuestAsync()
-    {
-        var authPage = _services.GetRequiredService<Views.AuthPage>();
-        if (authPage.BindingContext is AuthViewModel vm)
-        {
-            vm.IsUpgradingFromGuest = true;
-        }
-        var window = Application.Current?.Windows.FirstOrDefault();
-        if (window is not null)
-        {
-            window.Page = new NavigationPage(authPage);
-        }
-    }
-
     public async Task LoadAsync()
     {
         UpdateClockTick(forceFull: true);
-        var isGuest = _session.Current.Mode == AccountMode.Guest;
-        ShowGuestBanner = isGuest && !Preferences.Default.Get(KeyGuestBannerDismissed, false);
+        ShowGuestBanner = false;
 #if DEBUG
-        ShowSimulatedCloudChip = !isGuest && _cloudApi.IsSimulated;
+        ShowSimulatedCloudChip = _cloudApi.IsSimulated;
 #else
         ShowSimulatedCloudChip = false;
 #endif
@@ -177,13 +161,9 @@ public partial class HomeViewModel : BaseViewModel
         {
             var rooms = await _store.GetRoomsAsync();
             activeRoom = rooms.FirstOrDefault(r => !r.IsArchived) ?? rooms.FirstOrDefault();
-            if (activeRoom is null && isGuest)
+            if (activeRoom is null && !string.IsNullOrWhiteSpace(_session.Current.UserId))
             {
-                activeRoom = await _workspace.EnsureGuestWorkspaceAsync();
-            }
-            else if (activeRoom is null && !isGuest && _cloudOptions.IsFirebase && !string.IsNullOrWhiteSpace(_session.Current.UserId))
-            {
-                activeRoom = await EnsureFirebaseLocalRoomAsync();
+                activeRoom = await _workspace.EnsureDefaultPersonalRoomAsync();
             }
             if (activeRoom is not null)
             {
@@ -211,17 +191,19 @@ public partial class HomeViewModel : BaseViewModel
         IsRoomArchived = activeRoom.IsArchived;
 
         var allRooms = await _store.GetRoomsAsync();
-        var overLimit = _featureGate.IsRoomOverLimitReadOnly(_session.Current.Mode, entitlements, activeRoom, allRooms);
+        var overLimit = _featureGate.IsRoomOverLimitReadOnly(entitlements, activeRoom, allRooms);
         CanWriteInActiveRoom = !activeRoom.IsArchived && role != RoomRole.Auditor && !overLimit;
 
         var sectionsTask = _store.GetSectionsAsync(activeRoom.Id);
         var paymentsTask = _store.GetPaymentsByRoomAsync(activeRoom.Id);
         var expensesTask = _store.GetExpensesByRoomAsync(activeRoom.Id);
+        var disbursementsTask = _store.GetDisbursementsByRoomAsync(activeRoom.Id);
         var turnoversTask = _store.GetTurnoversByRoomAsync(activeRoom.Id);
-        await Task.WhenAll(sectionsTask, paymentsTask, expensesTask, turnoversTask);
+        await Task.WhenAll(sectionsTask, paymentsTask, expensesTask, disbursementsTask, turnoversTask);
         var sections = sectionsTask.Result;
         var payments = paymentsTask.Result;
         var expenses = expensesTask.Result;
+        var disbursements = disbursementsTask.Result;
         var turnovers = turnoversTask.Result;
 
         var todayLocal = DateTime.Now.Date;
@@ -229,9 +211,7 @@ public partial class HomeViewModel : BaseViewModel
             !p.IsDeleted &&
             new DateTime(p.CreatedAt, DateTimeKind.Utc).ToLocalTime().Date == todayLocal);
 
-        var cashOnHand = isGuest
-            ? CashTurnoverService.CalculateRoomCashOnHand(activeRoom.Id, payments, expenses)
-            : CashTurnoverService.CalculateCollectorCashOnHand(activeRoom.Id, _session.Current.UserId, payments, expenses, turnovers);
+        var cashOnHand = CashTurnoverService.CalculateCollectorCashOnHand(activeRoom.Id, _session.Current.UserId, payments, expenses, turnovers, disbursements);
         CashOnHandText = CurrencyFormatter.FormatPhp(cashOnHand);
 
         await _syncEngine.RefreshPendingCountAsync();
@@ -297,26 +277,19 @@ public partial class HomeViewModel : BaseViewModel
     private void UpdateSyncStatusChip()
     {
         PendingSyncCount = _syncEngine.Status.PendingCount;
-        if (_session.Current.Mode == AccountMode.Guest)
-        {
-            SyncChipText = "Guest · Local";
-            return;
-        }
         if (_syncEngine.Status.IsSyncing)
         {
-            SyncChipText = _cloudOptions.IsFirebase ? "Uploading Proofs..." : "Syncing...";
+            SyncChipText = "Syncing...";
             return;
         }
         if (Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
         {
-            SyncChipText = "Offline";
+            SyncChipText = PendingSyncCount > 0 ? $"Offline ({PendingSyncCount} pending)" : "Offline";
             return;
         }
-        if (_cloudOptions.IsFirebase)
+        if (!string.IsNullOrWhiteSpace(_syncEngine.Status.LastError))
         {
-            SyncChipText = PendingSyncCount > 0
-                ? $"Pending Proofs ({PendingSyncCount})"
-                : "Firebase · Local DB";
+            SyncChipText = $"Sync error ({PendingSyncCount} pending)";
             return;
         }
         SyncChipText = PendingSyncCount > 0 ? $"Pending ({PendingSyncCount})" : "Synced";
@@ -639,16 +612,18 @@ public partial class FolderDetailViewModel : BaseViewModel
         var sectionsTask = _store.GetSectionsAsync(_room.Id);
         var paymentsTask = _store.GetPaymentsByRoomAsync(_room.Id);
         var expensesTask = _store.GetExpensesByRoomAsync(_room.Id);
+        var disbursementsTask = _store.GetDisbursementsByRoomAsync(_room.Id);
         var rosterTask = _store.GetRosterBySectionAsync(_section.Id);
-        await Task.WhenAll(sectionsTask, paymentsTask, expensesTask, rosterTask);
+        await Task.WhenAll(sectionsTask, paymentsTask, expensesTask, disbursementsTask, rosterTask);
         var roomSections = sectionsTask.Result;
         var roomPayments = paymentsTask.Result;
         var roomExpenses = expensesTask.Result;
+        var roomDisbursements = disbursementsTask.Result;
         var rosterList = rosterTask.Result;
 
-        var summary = SectionFinancialCalculator.CalculateSummary(_section, roomSections, roomPayments, roomExpenses);
+        var summary = SectionFinancialCalculator.CalculateSummary(_section, roomSections, roomPayments, roomExpenses, roomDisbursements);
         GrossCollectedText = CurrencyFormatter.FormatPhp(summary.TotalGrossCollected);
-        ExpensesTotalText = CurrencyFormatter.FormatPhp(summary.TotalExpenses);
+        ExpensesTotalText = CurrencyFormatter.FormatPhp(summary.TotalExpenses + summary.TotalDisbursements);
         NetBalanceText = CurrencyFormatter.FormatPhp(summary.NetBalance);
 
         HasMergedBreakdown = summary.MergedSubfolderCount > 0;
@@ -842,11 +817,18 @@ public partial class FolderDetailViewModel : BaseViewModel
     }
 
     [RelayCommand]
+    private async Task OpenAddDisbursementAsync()
+    {
+        if (_section is null) return;
+        await Shell.Current.GoToAsync($"AddDisbursementPage?sectionId={Uri.EscapeDataString(_section.Id)}");
+    }
+
+    [RelayCommand]
     private async Task ExportExcelAsync()
     {
         if (_room is null || _section is null) return;
         var entitlements = await _store.GetEntitlementsAsync();
-        var gate = _featureGate.Check(Feature.ExcelExport, _session.Current.Mode, entitlements, _room);
+        var gate = _featureGate.Check(Feature.ExcelExport, entitlements, _room);
         if (!gate.IsAllowed)
         {
             await HandleFeatureGateFailureAsync(gate);

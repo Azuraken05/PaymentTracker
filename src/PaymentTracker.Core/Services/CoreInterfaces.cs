@@ -4,13 +4,18 @@ using PaymentTracker.Core.Models;
 namespace PaymentTracker.Core.Services;
 
 public sealed record UserSessionState(
-    AccountMode Mode,
+    ConnectivityState Connectivity,
     string UserId,
     string DisplayName,
     string Email,
     bool EmailVerified,
     string? ActiveRoomId,
-    bool IsAuthenticated);
+    bool IsAuthenticated,
+    string? ActiveOrgId = null,
+    OrgRole? OrgRole = null,
+    bool IsPlatformAdmin = false,
+    bool IsCoAdmin = false,
+    string? ActingOrgId = null);
 
 public sealed record AuthResult(
     bool Success,
@@ -45,7 +50,9 @@ public sealed record SyncPullResult(
     IReadOnlyList<RosterStudent> RosterStudents,
     IReadOnlyList<CashTurnover> Turnovers,
     IReadOnlyList<AuditLog> AuditLogs,
-    IReadOnlyList<string> RevokedRoomIds);
+    IReadOnlyList<string> RevokedRoomIds,
+    IReadOnlyList<Disbursement>? Disbursements = null,
+    IReadOnlyList<ChangeLogEntry>? ChangeLogs = null);
 
 public sealed record MediaUploadUrlResult(
     string UploadUrl,
@@ -114,10 +121,11 @@ public interface ISessionService
     event EventHandler<UserSessionState>? SessionChanged;
 
     Task InitializeAsync();
-    Task StartGuestAsync();
     Task SetCloudSessionAsync(AuthResult auth, string? activeRoomId = null);
     Task UpdateDisplayNameAsync(string newName);
     Task SetActiveRoomIdAsync(string? roomId);
+    void SetConnectivity(ConnectivityState connectivity);
+    void SetActiveOrg(string? orgId, OrgRole? role);
     Task<string?> GetAccessTokenAsync();
     Task<string?> GetRefreshTokenAsync();
     Task SignOutAsync();
@@ -163,6 +171,19 @@ public interface ICloudApi
     // Billing
     Task<BillingVerifyResult> VerifyPurchaseAsync(BillingVerifyRequest request, CancellationToken ct = default);
     Task<IReadOnlyList<Entitlement>> GetEntitlementsAsync(CancellationToken ct = default);
+
+    // Co-Admin Orgs, Policy & Catalog (Revision 2)
+    Task<IReadOnlyList<Org>> GetOrgsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<Org>>([]);
+    Task<Org?> CreateOrUpdateOrgAsync(Org org, CancellationToken ct = default) => Task.FromResult<Org?>(org);
+    Task<IReadOnlyList<OrgMember>> GetOrgMembersAsync(string orgId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<OrgMember>>([]);
+    Task<OrgMember?> RequestJoinOrgAsync(string orgId, CancellationToken ct = default) => Task.FromResult<OrgMember?>(null);
+    Task<bool> UpdateOrgMemberRoleAsync(string orgId, string userId, OrgRole role, CancellationToken ct = default) => Task.FromResult(false);
+    Task<IdentityFormatPolicy?> GetIdentityPolicyAsync(string orgId, CancellationToken ct = default) => Task.FromResult<IdentityFormatPolicy?>(null);
+    Task<bool> SaveIdentityPolicyAsync(string orgId, IdentityFormatPolicy policy, CancellationToken ct = default) => Task.FromResult(false);
+    Task<(IReadOnlyList<Category> Categories, IReadOnlyList<CatalogItem> Items)> GetCatalogAsync(string orgId, CancellationToken ct = default) =>
+        Task.FromResult<(IReadOnlyList<Category>, IReadOnlyList<CatalogItem>)>(([], []));
+    Task<bool> SaveCatalogAsync(string orgId, IReadOnlyList<Category> categories, IReadOnlyList<CatalogItem> items, CancellationToken ct = default) =>
+        Task.FromResult(false);
 }
 
 public interface IRoomRealtimeClient
@@ -220,6 +241,11 @@ public interface IReceiptRendererService
     byte[] RenderPaymentReceiptPng(Payment payment, Room room);
     byte[] RenderTurnoverSlipPng(CashTurnover turnover, Room room);
     string? DecodeQrFromImageBytes(byte[] imageBytes);
+}
+
+public interface IQrScanner
+{
+    Task<string?> DecodeFromImageBytesAsync(byte[] imageBytes, CancellationToken ct = default);
 }
 
 public interface IProofImageService

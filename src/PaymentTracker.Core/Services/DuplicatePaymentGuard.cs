@@ -129,4 +129,78 @@ public static partial class DuplicatePaymentGuard
 
         return DuplicateCheckResult.None;
     }
+
+    /// <summary>
+    /// Multi-item duplicate check keyed on (sectionId, studentIdentity, categoryId, itemName).
+    /// Paying for one item/category (e.g. Props) never blocks paying for a different item (e.g. Division Shirt).
+    /// </summary>
+    public static DuplicateCheckResult CheckItemDuplicate(
+        IEnumerable<Payment> sectionPayments,
+        IReadOnlyDictionary<string, IReadOnlyList<PaymentItem>> itemsByPaymentId,
+        string sectionId,
+        string? studentNumber,
+        string firstName,
+        string lastName,
+        string categoryId,
+        string itemName,
+        string? excludePaymentId = null)
+    {
+        var normStudentNo = NormalizeText(studentNumber);
+        var normFirst = NormalizeText(firstName);
+        var normLast = NormalizeText(lastName);
+        var normCat = NormalizeText(categoryId);
+        var normItem = NormalizeText(itemName);
+
+        foreach (var candidate in sectionPayments)
+        {
+            if (candidate.IsDeleted || candidate.IsVoided)
+            {
+                continue;
+            }
+            if (!string.Equals(candidate.SectionId, sectionId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(excludePaymentId) &&
+                string.Equals(candidate.Id, excludePaymentId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var candStudentNo = NormalizeText(candidate.StudentNumber);
+            var candFirst = NormalizeText(candidate.FirstName);
+            var candLast = NormalizeText(candidate.LastName);
+
+            var sameStudentNumber = !string.IsNullOrEmpty(normStudentNo) &&
+                                    !string.IsNullOrEmpty(candStudentNo) &&
+                                    string.Equals(normStudentNo, candStudentNo, StringComparison.Ordinal);
+
+            var sameFullName = !string.IsNullOrEmpty(normFirst) &&
+                               !string.IsNullOrEmpty(normLast) &&
+                               string.Equals(normFirst, candFirst, StringComparison.Ordinal) &&
+                               string.Equals(normLast, candLast, StringComparison.Ordinal);
+
+            if (!sameStudentNumber && !sameFullName)
+            {
+                continue;
+            }
+
+            if (itemsByPaymentId.TryGetValue(candidate.Id, out var candItems) && candItems.Count > 0)
+            {
+                var matchesItem = candItems.Any(i =>
+                    (string.IsNullOrEmpty(normCat) || string.Equals(NormalizeText(i.CategoryId), normCat, StringComparison.Ordinal)) &&
+                    string.Equals(NormalizeText(i.ItemName), normItem, StringComparison.Ordinal));
+                if (matchesItem)
+                {
+                    return DuplicateCheckResult.Found(candidate);
+                }
+            }
+            else if (string.Equals(NormalizeText(candidate.Purpose), normItem, StringComparison.Ordinal))
+            {
+                return DuplicateCheckResult.Found(candidate);
+            }
+        }
+
+        return DuplicateCheckResult.None;
+    }
 }

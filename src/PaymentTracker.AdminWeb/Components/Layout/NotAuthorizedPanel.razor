@@ -1,0 +1,27 @@
+@inject ISessionService Session
+@inject NavigationManager Nav
+
+<div class="pt-forbidden-card pt-stack">
+    <MaterialIcon Name="gpp_bad" Style="font-size:48px;color:var(--danger);margin:0 auto;" />
+    <h2 style="margin:0;">403 — Not Authorized</h2>
+    <p class="muted">@Message</p>
+    @if (Session.Current.IsAuthenticated)
+    {
+        <div class="small muted mono">Signed in as: @Session.Current.Email</div>
+        <div class="pt-row" style="justify-content:center;margin-top:8px;">
+            @if (Session.Current.IsPlatformAdmin)
+            {
+                <button type="button" class="pt-btn pt-btn-primary" @onclick='() => Nav.NavigateTo("/admin/platform/orgs")'>Go to Platform Console</button>
+            }
+            else if (Session.Current.IsCoAdmin)
+            {
+                <button type="button" class="pt-btn pt-btn-primary" @onclick='() => Nav.NavigateTo("/admin/org/overview")'>Go to Org Console</button>
+            }
+            <button type="button" class="pt-btn pt-btn-secondary" @onclick="() => Session.SignOutAsync()">Sign Out</button>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string Message { get; set; } = "Your account does not hold the required Platform Admin or Org Co-Admin permissions for this area.";
+}

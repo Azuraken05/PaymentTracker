@@ -47,8 +47,8 @@ public partial class MeViewModel : BaseViewModel
     public async Task LoadAsync()
     {
         DisplayName = _session.Current.DisplayName;
-        IsGuest = _session.Current.Mode == AccountMode.Guest;
-        EmailOrMode = IsGuest ? "Guest mode (stored on this device only)" : _session.Current.Email;
+        IsGuest = false;
+        EmailOrMode = _session.Current.Email;
         AppLockEnabled = _appLock.IsEnabled;
         CloudServerLabel = FormatCloudServerLabel();
 
@@ -58,7 +58,7 @@ public partial class MeViewModel : BaseViewModel
         {
             activeRoom = await _store.GetRoomAsync(_session.Current.ActiveRoomId);
         }
-        PlanSummary = _featureGate.GetPlanDisplaySummary(_session.Current.Mode, entitlements, activeRoom);
+        PlanSummary = _featureGate.GetPlanDisplaySummary(entitlements, activeRoom);
         CanOpenRoomSettings = activeRoom is not null;
 
         if (activeRoom is not null)
@@ -75,18 +75,7 @@ public partial class MeViewModel : BaseViewModel
     partial void OnAppLockEnabledChanged(bool value) => _appLock.IsEnabled = value;
 
     [RelayCommand]
-    private async Task OpenProfileAsync()
-    {
-        if (IsGuest)
-        {
-            var authPage = _services.GetRequiredService<Views.AuthPage>();
-            if (authPage.BindingContext is AuthViewModel vm) vm.IsUpgradingFromGuest = true;
-            var window = Application.Current?.Windows.FirstOrDefault();
-            if (window is not null) window.Page = new NavigationPage(authPage);
-            return;
-        }
-        await Shell.Current.GoToAsync("ProfilePage");
-    }
+    private async Task OpenProfileAsync() => await Shell.Current.GoToAsync("ProfilePage");
 
     [RelayCommand]
     private async Task OpenPaywallAsync() => await Shell.Current.GoToAsync("PaywallPage");
@@ -202,7 +191,7 @@ public partial class RoomSwitcherViewModel : BaseViewModel
 
     public async Task LoadAsync()
     {
-        IsCloudMode = _session.Current.Mode == AccountMode.Cloud;
+        IsCloudMode = true;
         var rooms = await _store.GetRoomsAsync();
         ActiveRooms.Clear();
         ArchivedRooms.Clear();
@@ -232,7 +221,7 @@ public partial class RoomSwitcherViewModel : BaseViewModel
     {
         var entitlements = await _store.GetEntitlementsAsync();
         var activeCloudCount = ActiveRooms.Count(r => !r.IsLocalWorkspace);
-        var gate = _featureGate.Check(Feature.CreateCloudRoom, _session.Current.Mode, entitlements, currentCount: activeCloudCount);
+        var gate = _featureGate.Check(Feature.CreateCloudRoom, entitlements, currentCount: activeCloudCount);
         if (!gate.IsAllowed)
         {
             await HandleFeatureGateFailureAsync(gate);
@@ -242,15 +231,7 @@ public partial class RoomSwitcherViewModel : BaseViewModel
     }
 
     [RelayCommand]
-    private async Task JoinRoomAsync()
-    {
-        if (_session.Current.Mode == AccountMode.Guest)
-        {
-            await HandleFeatureGateFailureAsync(FeatureGateResult.NeedAccount(Feature.CreateCloudRoom, "Create a free account to join shared rooms."));
-            return;
-        }
-        await Shell.Current.GoToAsync("CreateJoinRoomPage?mode=join");
-    }
+    private async Task JoinRoomAsync() => await Shell.Current.GoToAsync("CreateJoinRoomPage?mode=join");
 }
 
 [QueryProperty(nameof(Mode), "mode")]
@@ -469,7 +450,7 @@ public partial class RoomSettingsViewModel : BaseViewModel
 
         var role = await _workspace.GetCurrentUserRoleAsync(_room);
         IsOwner = role == RoomRole.Owner;
-        IsCloudRoom = !(_room.IsLocalWorkspace || _session.Current.Mode == AccountMode.Guest);
+        IsCloudRoom = !_room.IsLocalWorkspace;
 
         RoomName = _room.Name;
         OrgSubtitle = _room.OrganizationSubtitle;
@@ -522,7 +503,7 @@ public partial class RoomSettingsViewModel : BaseViewModel
                               !string.Equals(ReceiptFooterNote, _room.ReceiptFooterNote, StringComparison.Ordinal);
         if (brandingChanged)
         {
-            var gate = _featureGate.Check(Feature.CustomReceiptBranding, _session.Current.Mode, entitlements, _room);
+            var gate = _featureGate.Check(Feature.CustomReceiptBranding, entitlements, _room);
             if (!gate.IsAllowed)
             {
                 await HandleFeatureGateFailureAsync(gate);
@@ -577,7 +558,7 @@ public partial class RoomSettingsViewModel : BaseViewModel
         {
             var entitlements = await _store.GetEntitlementsAsync();
             var activeCount = Members.Count(m => m.Member.Status == MemberStatus.Active);
-            var gate = _featureGate.Check(Feature.InviteMember, _session.Current.Mode, entitlements, _room, activeCount);
+            var gate = _featureGate.Check(Feature.InviteMember, entitlements, _room, activeCount);
             if (!gate.IsAllowed)
             {
                 await HandleFeatureGateFailureAsync(gate);
@@ -714,7 +695,7 @@ public partial class ThemeSettingsViewModel : BaseViewModel
         Room? room = !string.IsNullOrWhiteSpace(_session.Current.ActiveRoomId)
             ? await _store.GetRoomAsync(_session.Current.ActiveRoomId)
             : null;
-        HasProAccess = _featureGate.Check(Feature.ProTheme, _session.Current.Mode, entitlements, room).IsAllowed;
+        HasProAccess = _featureGate.Check(Feature.ProTheme, entitlements, room).IsAllowed;
 
         RebuildPalettes();
     }
@@ -949,7 +930,7 @@ public partial class PaywallViewModel : BaseViewModel
 
     public async Task LoadAsync()
     {
-        IsGuest = _session.Current.Mode == AccountMode.Guest;
+        IsGuest = false;
         IsTestBilling = _billing.IsFakeBilling;
         RoomProPriceText = $"{CurrencyFormatter.FormatPhp(_options.RoomProSemesterPricePhp)} / semester";
         ProMonthlyPriceText = $"{CurrencyFormatter.FormatPhp(_options.ProMonthlyPricePhp)} / month";
@@ -959,17 +940,11 @@ public partial class PaywallViewModel : BaseViewModel
         Room? room = !string.IsNullOrWhiteSpace(_session.Current.ActiveRoomId)
             ? await _store.GetRoomAsync(_session.Current.ActiveRoomId)
             : null;
-        CurrentPlanText = _featureGate.GetPlanDisplaySummary(_session.Current.Mode, entitlements, room);
+        CurrentPlanText = _featureGate.GetPlanDisplaySummary(entitlements, room);
     }
 
     [RelayCommand]
-    private async Task CreateFreeAccountAsync()
-    {
-        var authPage = _services.GetRequiredService<Views.AuthPage>();
-        if (authPage.BindingContext is AuthViewModel vm) vm.IsUpgradingFromGuest = true;
-        var window = Application.Current?.Windows.FirstOrDefault();
-        if (window is not null) window.Page = new NavigationPage(authPage);
-    }
+    private Task CreateFreeAccountAsync() => Task.CompletedTask;
 
     [RelayCommand]
     private async Task PurchaseRoomProAsync() => await PurchaseAsync(MonetizationOptions.ProductRoomProSemester, _session.Current.ActiveRoomId);

@@ -1,0 +1,67 @@
+@page "/tracker"
+@inject ILocalWorkspaceStore Store
+@inject LedgerWorkspaceService Workspace
+@inject IJSRuntime JS
+
+<div class="pt-stack">
+    <div class="pt-between">
+        <div>
+            <h1 style="margin:0;">CRUD Tracker &amp; Hash Chain</h1>
+            <div class="small muted">Tamper-evident Create / Update / Delete / Sensitive-Read audit trail</div>
+        </div>
+        <div class="pt-row">
+            <button class="pt-btn pt-btn-secondary" @onclick="VerifyChain">Verify Log Integrity</button>
+            <button class="pt-btn pt-btn-accent" @onclick="ExportCsvAsync">Export CSV</button>
+        </div>
+    </div>
+
+    <div class="pt-pill @(chainResult.IsValid ? "ok" : "bad")">@chainResult.Message</div>
+
+    <div class="pt-row">
+        <input class="pt-input" style="max-width:260px;" @bind="search" placeholder="Filter by actor, entity, summary..." />
+        <select class="pt-select" style="max-width:160px;" @bind="opFilter">
+            <option value="All">All Operations</option>
+            <option value="Create">Create</option>
+            <option value="Update">Update</option>
+            <option value="Delete">Delete</option>
+            <option value="Read">Read</option>
+        </select>
+    </div>
+
+    <div class="pt-stack">
+        @foreach (var entry in Filtered)
+        {
+            <ChangeDiffViewer Entry="@entry" />
+        }
+    </div>
+</div>
+
+@code {
+    private Room? room;
+    private List<ChangeLogEntry> entries = [];
+    private ChangeChainVerificationResult chainResult = new(true, 0, null, "Not checked yet.");
+    private string search = string.Empty;
+    private string opFilter = "All";
+
+    private IEnumerable<ChangeLogEntry> Filtered => entries.Where(e =>
+        (opFilter == "All" || e.Operation.ToString() == opFilter) &&
+        (string.IsNullOrWhiteSpace(search) ||
+         e.Summary.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+         e.EntityType.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+         e.ActorName.Contains(search, StringComparison.OrdinalIgnoreCase)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        room = await Workspace.EnsureDefaultPersonalRoomAsync();
+        entries = (await Store.GetChangeLogsAsync(room.Id)).ToList();
+        VerifyChain();
+    }
+
+    private void VerifyChain() => chainResult = ChangeLogService.VerifyChain(entries);
+
+    private async Task ExportCsvAsync()
+    {
+        var csv = ChangeLogService.ExportCsv(Filtered.ToList());
+        await JS.InvokeVoidAsync("ptWeb.downloadText", "crud_tracker.csv", csv);
+    }
+}

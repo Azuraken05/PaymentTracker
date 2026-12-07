@@ -31,37 +31,7 @@
                            HorizontalTextAlignment="Center" />
                 </VerticalStackLayout>
 
-                <!-- Choice 1: Guest -->
-                <Border Style="{DynamicResource LedgerCard}" Padding="18">
-                    <Border.GestureRecognizers>
-                        <TapGestureRecognizer Command="{Binding ContinueAsGuestCommand}" />
-                    </Border.GestureRecognizers>
-                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
-                        <Border BackgroundColor="{DynamicResource SurfaceColor}"
-                                Stroke="{DynamicResource OutlineColor}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 14"
-                                WidthRequest="48"
-                                HeightRequest="48">
-                            <Label Text="{x:Static design:Icons.PhoneAndroid}"
-                                   Style="{DynamicResource IconLabel}"
-                                   TextColor="{DynamicResource PrimaryColor}" />
-                        </Border>
-                        <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
-                            <Label Text="Continue as Guest"
-                                   FontFamily="JakartaBold"
-                                   FontSize="16" />
-                            <Label Text="Stored on this device only. No sign-in required."
-                                   Style="{DynamicResource MutedLabel}" />
-                        </VerticalStackLayout>
-                        <Label Grid.Column="2"
-                               Text="{x:Static design:Icons.ChevronRight}"
-                               Style="{DynamicResource IconLabel}"
-                               TextColor="{DynamicResource OnSurfaceMutedColor}" />
-                    </Grid>
-                </Border>
-
-                <!-- Choice 2: Cloud Account -->
+                <!-- Mandatory Account Entry (No Guest Bypass) -->
                 <Border Style="{DynamicResource HeroCard}" Padding="18">
                     <Border.GestureRecognizers>
                         <TapGestureRecognizer Command="{Binding GoToSignInCommand}" />
@@ -81,7 +51,7 @@
                                    FontFamily="JakartaBold"
                                    FontSize="16"
                                    TextColor="{DynamicResource OnHeroSurfaceColor}" />
-                            <Label Text="Back up, upload proofs, and verify your officer identity."
+                            <Label Text="Verified account required. Once signed in, works offline and syncs automatically."
                                    FontSize="13"
                                    TextColor="{DynamicResource OnHeroSurfaceColor}"
                                    Opacity="0.85" />
@@ -91,6 +61,13 @@
                                Style="{DynamicResource IconLabel}"
                                TextColor="{DynamicResource OnHeroSurfaceColor}" />
                     </Grid>
+                </Border>
+
+                <Border Style="{DynamicResource LedgerCard}" Padding="14">
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="Microsoft / School Domain Sign-In" FontFamily="JakartaSemiBold" FontSize="13" />
+                        <Label Text="Managed .edu or Microsoft Entra accounts authenticate cleanly; offline mode activates after your first verified sign-in." Style="{DynamicResource MutedLabel}" />
+                    </VerticalStackLayout>
                 </Border>
 
             </VerticalStackLayout>

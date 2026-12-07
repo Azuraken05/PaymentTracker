@@ -1,0 +1,78 @@
+@page "/admin/platform/licenses"
+@inject ISessionService Session
+@inject AdminOrgCoordinator OrgCoord
+
+@if (!Session.Current.IsPlatformAdmin)
+{
+    <NotAuthorizedPanel Message="403 Forbidden: Only Platform Admins can issue or revoke Campus Licenses." />
+}
+else
+{
+    <div class="pt-stack">
+        <div>
+            <h1 style="margin:0;">Campus Licenses &amp; Seats</h1>
+            <div class="small muted">Issue organization licenses, configure domain provisioning, and toggle active status</div>
+        </div>
+
+        <div class="pt-card pt-stack">
+            <strong>Issue Organization License</strong>
+            <div class="pt-row">
+                <input class="pt-input" style="max-width:210px;" @bind="orgName" placeholder="Organization Name" />
+                <input class="pt-input mono" style="max-width:170px;" @bind="domain" placeholder="school.edu.ph" />
+                <input class="pt-input mono" style="max-width:100px;" type="number" min="1" @bind="seats" />
+                <input class="pt-input" style="max-width:180px;" @bind="notes" placeholder="PO / Ref #" />
+                <button type="button" class="pt-btn pt-btn-accent" @onclick="IssueAsync">Issue License</button>
+            </div>
+        </div>
+
+        <div class="pt-card">
+            <div class="pt-table-wrap">
+                <table class="pt-table">
+                    <thead><tr><th>License ID</th><th>Organization</th><th>Domain</th><th>Seats</th><th>Status</th><th>Notes</th><th>Action</th></tr></thead>
+                    <tbody>
+                        @foreach (var l in licenses)
+                        {
+                            <tr>
+                                <td class="mono small">@l.Id</td>
+                                <td><strong>@l.OrganizationName</strong></td>
+                                <td class="mono">@@@l.EmailDomain</td>
+                                <td class="mono">@l.MaxSeats</td>
+                                <td><span class="pt-pill @(l.IsActive ? "ok" : "bad")">@(l.IsActive ? "Active" : "Revoked")</span></td>
+                                <td>@l.Notes</td>
+                                <td>
+                                    <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="() => ToggleAsync(l.Id)">
+                                        @(l.IsActive ? "Revoke" : "Activate")
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<CampusLicenseItem> licenses = [];
+    private string orgName = string.Empty;
+    private string domain = string.Empty;
+    private int seats = 250;
+    private string notes = string.Empty;
+
+    protected override async Task OnInitializedAsync() => licenses = (await OrgCoord.GetLicensesAsync()).ToList();
+
+    private async Task IssueAsync()
+    {
+        if (string.IsNullOrWhiteSpace(orgName) || string.IsNullOrWhiteSpace(domain)) return;
+        await OrgCoord.IssueLicenseAsync(orgName, domain, seats, notes);
+        orgName = domain = notes = string.Empty;
+        licenses = (await OrgCoord.GetLicensesAsync()).ToList();
+    }
+
+    private async Task ToggleAsync(string id)
+    {
+        await OrgCoord.ToggleLicenseAsync(id);
+        licenses = (await OrgCoord.GetLicensesAsync()).ToList();
+    }
+}

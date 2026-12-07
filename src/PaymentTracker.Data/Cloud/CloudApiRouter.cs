@@ -110,6 +110,16 @@ public sealed class CloudApiRouter : ICloudApi
 
     public Task<IReadOnlyList<Entitlement>> GetEntitlementsAsync(CancellationToken ct = default) =>
         Active.GetEntitlementsAsync(ct);
+
+    public Task<IReadOnlyList<Org>> GetOrgsAsync(CancellationToken ct = default) => Active.GetOrgsAsync(ct);
+    public Task<Org?> CreateOrUpdateOrgAsync(Org org, CancellationToken ct = default) => Active.CreateOrUpdateOrgAsync(org, ct);
+    public Task<IReadOnlyList<OrgMember>> GetOrgMembersAsync(string orgId, CancellationToken ct = default) => Active.GetOrgMembersAsync(orgId, ct);
+    public Task<OrgMember?> RequestJoinOrgAsync(string orgId, CancellationToken ct = default) => Active.RequestJoinOrgAsync(orgId, ct);
+    public Task<bool> UpdateOrgMemberRoleAsync(string orgId, string userId, OrgRole role, CancellationToken ct = default) => Active.UpdateOrgMemberRoleAsync(orgId, userId, role, ct);
+    public Task<IdentityFormatPolicy?> GetIdentityPolicyAsync(string orgId, CancellationToken ct = default) => Active.GetIdentityPolicyAsync(orgId, ct);
+    public Task<bool> SaveIdentityPolicyAsync(string orgId, IdentityFormatPolicy policy, CancellationToken ct = default) => Active.SaveIdentityPolicyAsync(orgId, policy, ct);
+    public Task<(IReadOnlyList<Category> Categories, IReadOnlyList<CatalogItem> Items)> GetCatalogAsync(string orgId, CancellationToken ct = default) => Active.GetCatalogAsync(orgId, ct);
+    public Task<bool> SaveCatalogAsync(string orgId, IReadOnlyList<Category> categories, IReadOnlyList<CatalogItem> items, CancellationToken ct = default) => Active.SaveCatalogAsync(orgId, categories, items, ct);
 }
 
 public sealed class RoomRealtimeRouter : IRoomRealtimeClient

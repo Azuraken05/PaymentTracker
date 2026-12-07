@@ -58,8 +58,7 @@
                 </VerticalStackLayout>
 
                 <!-- Pill Segmented Control -->
-                <Border Style="{DynamicResource SegmentedTrackBorder}"
-                        IsVisible="{Binding IsUpgradingFromGuest, Converter={StaticResource InvertBool}}">
+                <Border Style="{DynamicResource SegmentedTrackBorder}">
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
                         <Button Text="Sign In"
                                 Style="{DynamicResource SegmentActiveButton}"

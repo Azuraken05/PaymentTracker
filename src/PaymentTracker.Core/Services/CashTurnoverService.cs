@@ -80,14 +80,15 @@ public static class CashTurnoverService
     }
 
     /// <summary>
-    /// Cash on hand = cash payments recorded - cash expenses (PaidFromCash) - cash already turned over (Submitted or Confirmed).
+    /// Cash on hand = cash payments recorded - cash expenses (PaidFromCash) - cash disbursements released - cash already turned over.
     /// </summary>
     public static decimal CalculateCollectorCashOnHand(
         string roomId,
         string userId,
         IEnumerable<Payment> payments,
         IEnumerable<Expense> expenses,
-        IEnumerable<CashTurnover> turnovers)
+        IEnumerable<CashTurnover> turnovers,
+        IEnumerable<Disbursement>? disbursements = null)
     {
         var cashIn = payments
             .Where(p => !p.IsDeleted &&
@@ -105,6 +106,13 @@ public static class CashTurnoverService
                         string.Equals(e.ActorUserId, userId, StringComparison.Ordinal))
             .Sum(e => e.Amount);
 
+        var cashOutDisbursements = (disbursements ?? [])
+            .Where(d => d.IsActiveRelease &&
+                        string.Equals(d.RoomId, roomId, StringComparison.Ordinal) &&
+                        string.Equals(d.ActorUserId, userId, StringComparison.Ordinal) &&
+                        PaymentValidationHelper.IsCash(d.PaymentMode))
+            .Sum(d => d.Amount);
+
         var turnedOver = turnovers
             .Where(t => !t.IsDeleted &&
                         string.Equals(t.RoomId, roomId, StringComparison.Ordinal) &&
@@ -112,13 +120,14 @@ public static class CashTurnoverService
                         (t.Status == TurnoverStatus.Submitted || t.Status == TurnoverStatus.Confirmed))
             .Sum(t => t.CountedAmount);
 
-        return cashIn - cashOutExpenses - turnedOver;
+        return cashIn - cashOutExpenses - cashOutDisbursements - turnedOver;
     }
 
     public static decimal CalculateRoomCashOnHand(
         string roomId,
         IEnumerable<Payment> payments,
-        IEnumerable<Expense> expenses)
+        IEnumerable<Expense> expenses,
+        IEnumerable<Disbursement>? disbursements = null)
     {
         var cashIn = payments
             .Where(p => !p.IsDeleted &&
@@ -127,14 +136,20 @@ public static class CashTurnoverService
                         PaymentValidationHelper.IsCash(p.PaymentMode))
             .Sum(p => p.Amount);
 
-        var cashOut = expenses
+        var cashOutExpenses = expenses
             .Where(e => !e.IsDeleted &&
                         !e.IsVoided &&
                         e.PaidFromCash &&
                         string.Equals(e.RoomId, roomId, StringComparison.Ordinal))
             .Sum(e => e.Amount);
 
-        return cashIn - cashOut;
+        var cashOutDisbursements = (disbursements ?? [])
+            .Where(d => d.IsActiveRelease &&
+                        string.Equals(d.RoomId, roomId, StringComparison.Ordinal) &&
+                        PaymentValidationHelper.IsCash(d.PaymentMode))
+            .Sum(d => d.Amount);
+
+        return cashIn - cashOutExpenses - cashOutDisbursements;
     }
 
     public static IReadOnlyList<Payment> GetUnturnedCashPaymentsForCollector(

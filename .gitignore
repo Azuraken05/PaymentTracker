@@ -361,3 +361,26 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Environment & Local Secrets (never commit real keys/passwords)
+*.env
+.env
+.env.*
+!.env.example
+firebase/public/js/env.js
+src/**/appsettings.Local.json
+appsettings.*.local.json
+appsettings.Production.json
+secrets.json
+**/firebase-adminsdk*.json
+**/serviceAccount*.json
+google-services.json
+GoogleService-Info.plist
+src/**/App_Data/
+
+# Local databases & proofs
+*.db
+*.db-shm
+*.db-wal
+payment_proofs/
+expense_proofs/

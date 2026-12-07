@@ -1,0 +1,126 @@
+@page "/admin/platform/orgs"
+@inject ISessionService Session
+@inject AdminSessionService AdminSession
+@inject AdminOrgCoordinator OrgCoord
+@inject NavigationManager Nav
+
+@if (!Session.Current.IsPlatformAdmin)
+{
+    <NotAuthorizedPanel Message="403 Forbidden: Platform Admin privileges are required to view all organizations." />
+}
+else
+{
+    <div class="pt-stack">
+        <div class="pt-between">
+            <div>
+                <h1 style="margin:0;">All Organizations</h1>
+                <div class="small muted">Cross-org management, license status, Co-Admin assignment &amp; org drill-down</div>
+            </div>
+        </div>
+
+        <div class="pt-card pt-stack">
+            <strong>Provision New Organization</strong>
+            <div class="pt-row">
+                <input class="pt-input" style="max-width:210px;" @bind="newOrgName" placeholder="Organization Name" />
+                <input class="pt-input" style="max-width:190px;" @bind="newOrgDomains" placeholder="Email Domains (CSV)" />
+                <input class="pt-input mono" style="max-width:100px;" type="number" min="1" @bind="newOrgSeats" placeholder="Seats" />
+                <input class="pt-input" style="max-width:210px;" @bind="newCoAdminEmail" placeholder="Co-Admin Email (optional)" />
+                <button type="button" class="pt-btn pt-btn-accent" @onclick="CreateOrgAsync">Create Org</button>
+            </div>
+        </div>
+
+        <div class="pt-card pt-stack">
+            <div class="pt-table-wrap">
+                <table class="pt-table">
+                    <thead><tr><th>Organization</th><th>Domains</th><th>Seats</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody>
+                        @foreach (var o in orgs)
+                        {
+                            <tr>
+                                <td><strong>@o.Name</strong><div class="small muted">@o.Subtitle</div></td>
+                                <td class="mono small">@o.EmailDomains</td>
+                                <td class="mono">@o.SeatsUsed / @o.Seats</td>
+                                <td><span class="pt-pill @(o.LicenseStatus == OrgLicenseStatus.Active ? "ok" : "bad")">@o.LicenseStatus</span></td>
+                                <td class="pt-row">
+                                    <button type="button" class="pt-btn pt-btn-primary pt-btn-sm" @onclick="() => ManageOrg(o.Id)">Manage Org</button>
+                                    <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="() => OpenAssignCoAdmin(o)">Assign Co-Admin</button>
+                                    @if (o.LicenseStatus == OrgLicenseStatus.Active)
+                                    {
+                                        <button type="button" class="pt-btn pt-btn-danger pt-btn-sm" @onclick="() => SetStatusAsync(o.Id, OrgLicenseStatus.Suspended)">Suspend</button>
+                                    }
+                                    else
+                                    {
+                                        <button type="button" class="pt-btn pt-btn-accent pt-btn-sm" @onclick="() => SetStatusAsync(o.Id, OrgLicenseStatus.Active)">Activate</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    @if (assignTarget is not null)
+    {
+        <div class="pt-modal-backdrop">
+            <div class="pt-modal-card pt-stack">
+                <h3 style="margin:0;">Assign Co-Admin to @assignTarget.Name</h3>
+                <input class="pt-input" @bind="assignEmail" placeholder="coadmin@org.edu.ph" />
+                <input class="pt-input" @bind="assignName" placeholder="Co-Admin Full Name" />
+                <div class="pt-row" style="justify-content:flex-end;">
+                    <button type="button" class="pt-btn pt-btn-secondary" @onclick="() => assignTarget = null">Cancel</button>
+                    <button type="button" class="pt-btn pt-btn-accent" @onclick="ConfirmAssignCoAdminAsync">Assign Co-Admin</button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private List<Org> orgs = [];
+    private string newOrgName = string.Empty;
+    private string newOrgDomains = string.Empty;
+    private int newOrgSeats = 250;
+    private string newCoAdminEmail = string.Empty;
+    private Org? assignTarget;
+    private string assignEmail = string.Empty;
+    private string assignName = string.Empty;
+
+    protected override async Task OnInitializedAsync() => orgs = (await OrgCoord.GetAllOrgsAsync()).ToList();
+
+    private async Task CreateOrgAsync()
+    {
+        if (string.IsNullOrWhiteSpace(newOrgName)) return;
+        await OrgCoord.CreateOrgAsync(newOrgName, "Organization Portal", newOrgDomains, newOrgSeats, newCoAdminEmail);
+        newOrgName = newOrgDomains = newCoAdminEmail = string.Empty;
+        orgs = (await OrgCoord.GetAllOrgsAsync()).ToList();
+    }
+
+    private void ManageOrg(string orgId)
+    {
+        AdminSession.SetActingOrg(orgId);
+        Nav.NavigateTo("/admin/org/overview");
+    }
+
+    private void OpenAssignCoAdmin(Org org)
+    {
+        assignTarget = org;
+        assignEmail = string.Empty;
+        assignName = string.Empty;
+    }
+
+    private async Task ConfirmAssignCoAdminAsync()
+    {
+        if (assignTarget is null || string.IsNullOrWhiteSpace(assignEmail)) return;
+        await OrgCoord.AssignCoAdminAsync(assignTarget.Id, assignEmail, assignName);
+        assignTarget = null;
+        orgs = (await OrgCoord.GetAllOrgsAsync()).ToList();
+    }
+
+    private async Task SetStatusAsync(string orgId, OrgLicenseStatus next)
+    {
+        await OrgCoord.SetOrgLicenseStatusAsync(orgId, next);
+        orgs = (await OrgCoord.GetAllOrgsAsync()).ToList();
+    }
+}

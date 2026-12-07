@@ -1,7 +1,7 @@
 ﻿using ObjCRuntime;
 using UIKit;
 
-namespace PaymentTracker
+namespace PaymentTracker.App
 {
     public class Program
     {

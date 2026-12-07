@@ -34,8 +34,12 @@ public sealed class Room : EntityBase
     public string ReceiptFooterNote { get; set; } = string.Empty;
     public string EnabledPaymentModes { get; set; } = DefaultPaymentModesCsv;
     public bool RequireProofPhotoForOnline { get; set; }
+    public bool RequireApprovalForRelease { get; set; }
     public RoomRole DefaultJoinRole { get; set; } = RoomRole.Collector;
     public bool IsLocalWorkspace { get; set; }
+    public string? OrgId { get; set; }
+    public string PrimaryColorHex { get; set; } = string.Empty;
+    public string LogoUrl { get; set; } = string.Empty;
 
     public bool IsKeyExpired(long nowUtcTicks) => KeyExpiresAt.HasValue && KeyExpiresAt.Value > 0 && nowUtcTicks > KeyExpiresAt.Value;
 
@@ -125,6 +129,9 @@ public sealed class Payment : EntityBase
     public string? DuplicateOverrideReason { get; set; }
     public string Signature { get; set; } = string.Empty;
     public string? TurnoverId { get; set; }
+    public string? BatchId { get; set; }
+    public string ItemsHash { get; set; } = string.Empty;
+    public List<PaymentItem> Items { get; set; } = [];
     public string? LastEditedByName { get; set; }
     public long? LastEditedAt { get; set; }
     public string ActorUserId { get; set; } = string.Empty;
@@ -243,6 +250,19 @@ public static class AuditActions
     public const string SecurityMemberApproved = "SECURITY_MEMBER_APPROVED";
     public const string SecurityMemberBanned = "SECURITY_MEMBER_BANNED";
     public const string SecurityJoinFailed = "SECURITY_JOIN_FAILED";
+
+    public const string BatchPaymentCreated = "BATCH_PAYMENT_CREATED";
+    public const string DisbursementCreated = "DISBURSEMENT_CREATED";
+    public const string DisbursementApproved = "DISBURSEMENT_APPROVED";
+    public const string DisbursementVoided = "DISBURSEMENT_VOIDED";
+    public const string RefundIssued = "REFUND_ISSUED";
+    public const string OrgUpdated = "ORG_UPDATED";
+    public const string OrgMemberApproved = "ORG_MEMBER_APPROVED";
+    public const string OrgMemberBanned = "ORG_MEMBER_BANNED";
+    public const string PolicyUpdated = "POLICY_UPDATED";
+    public const string CatalogUpdated = "CATALOG_UPDATED";
+    public const string ReconciliationClosed = "RECONCILIATION_CLOSED";
+    public const string RosterImported = "ROSTER_IMPORTED";
 }
 
 public sealed class CashTurnover : EntityBase
@@ -297,4 +317,177 @@ public sealed class Entitlement
     public bool IsActive(long nowUtcTicks) => !ExpiresAt.HasValue || ExpiresAt.Value > nowUtcTicks;
 
     public static string RoomScope(string roomId) => $"Room:{roomId}";
+}
+
+public sealed class Org : EntityBase
+{
+    public string Name { get; set; } = string.Empty;
+    public string Subtitle { get; set; } = string.Empty;
+    public string LogoUrl { get; set; } = string.Empty;
+    public string PrimaryColorHex { get; set; } = "#0F172A";
+    public OrgLicenseStatus LicenseStatus { get; set; } = OrgLicenseStatus.Active;
+    public int Seats { get; set; } = 250;
+    public int SeatsUsed { get; set; }
+    public string EmailDomains { get; set; } = string.Empty;
+    public string OwnerUserId { get; set; } = string.Empty;
+
+    public IReadOnlyList<string> GetDomainsList() =>
+        EmailDomains.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(d => d.TrimStart('@').ToLowerInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+}
+
+public sealed class OrgMember : EntityBase
+{
+    public string OrgId { get; set; } = string.Empty;
+    public string UserId { get; set; } = string.Empty;
+    public string UserName { get; set; } = string.Empty;
+    public string UserEmail { get; set; } = string.Empty;
+    public OrgRole Role { get; set; } = OrgRole.Pending;
+    public string? ApprovedBy { get; set; }
+    public long? ApprovedAt { get; set; }
+}
+
+public sealed class IdentityFormatPolicy : EntityBase
+{
+    public string? OrgId { get; set; }
+    public string? RoomId { get; set; }
+    public string Label { get; set; } = "Student No.";
+    public string? Prefix { get; set; }
+    public int BodyLength { get; set; } = 6;
+    public IdentityCharSet CharSet { get; set; } = IdentityCharSet.Digits;
+    public string? Regex { get; set; }
+    public bool Required { get; set; }
+    public string Example { get; set; } = "02000123456";
+
+    public static IdentityFormatPolicy CreateDefaultSti(string? orgId = null, string? roomId = null) => new()
+    {
+        OrgId = orgId,
+        RoomId = roomId,
+        Label = "Student No.",
+        Prefix = "02000",
+        BodyLength = 6,
+        CharSet = IdentityCharSet.Digits,
+        Required = false,
+        Example = "02000123456"
+    };
+}
+
+public sealed class Category : EntityBase
+{
+    public string? OrgId { get; set; }
+    public string? RoomId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int SortOrder { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public sealed class CatalogItem : EntityBase
+{
+    public string CategoryId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public decimal? DefaultUnitPrice { get; set; }
+    public int SortOrder { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public sealed class PaymentBatch : EntityBase
+{
+    public string RoomId { get; set; } = string.Empty;
+    public string SectionId { get; set; } = string.Empty;
+    public string BatchReceiptNo { get; set; } = string.Empty;
+    public string PayerName { get; set; } = string.Empty;
+    public decimal TotalAmount { get; set; }
+    public int PlayerCount { get; set; }
+    public string PaymentMode { get; set; } = "Cash";
+    public string? ReferenceNumber { get; set; }
+    public string? LocalProofPath { get; set; }
+    public string? RemoteProofUrl { get; set; }
+    public string ActorUserId { get; set; } = string.Empty;
+    public string ActorName { get; set; } = string.Empty;
+    public RoomRole ActorRole { get; set; } = RoomRole.Owner;
+}
+
+public sealed class PaymentItem : EntityBase
+{
+    public string PaymentId { get; set; } = string.Empty;
+    public string CategoryId { get; set; } = string.Empty;
+    public string CategoryName { get; set; } = string.Empty;
+    public string? CatalogItemId { get; set; }
+    public string ItemName { get; set; } = string.Empty;
+    public int Quantity { get; set; } = 1;
+    public decimal UnitPrice { get; set; }
+    public decimal LineTotal { get; set; }
+    public string Note { get; set; } = string.Empty;
+}
+
+public sealed class Disbursement : EntityBase
+{
+    public string RoomId { get; set; } = string.Empty;
+    public string SectionId { get; set; } = string.Empty;
+    public string SectionName { get; set; } = string.Empty;
+    public DisbursementType Type { get; set; } = DisbursementType.FundRelease;
+    public string PayeeName { get; set; } = string.Empty;
+    public string? PayeeStudentIdentity { get; set; }
+    public string Reason { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public string PaymentMode { get; set; } = "Cash";
+    public string? ReferenceNumber { get; set; }
+    public string? LocalProofPath { get; set; }
+    public string? RemoteProofUrl { get; set; }
+    public DisbursementStatus Status { get; set; } = DisbursementStatus.Released;
+    public string? ApprovedByUserId { get; set; }
+    public long? ApprovedAt { get; set; }
+    public string? VoidReason { get; set; }
+    public long? VoidedAt { get; set; }
+    public string? LinkedPaymentId { get; set; }
+    public string ActorUserId { get; set; } = string.Empty;
+    public string ActorName { get; set; } = string.Empty;
+    public RoomRole ActorRole { get; set; } = RoomRole.Owner;
+
+    public bool IsVoided => Status == DisbursementStatus.Voided;
+    public bool IsActiveRelease => Status == DisbursementStatus.Released && !IsDeleted;
+    public string ActorAttribution => string.IsNullOrWhiteSpace(ActorName)
+        ? "Owner (Local)"
+        : $"{ActorName.Trim()} ({ActorRole.ToString().ToUpperInvariant()})";
+}
+
+public sealed class ChangeLogEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("D");
+    public string? RoomId { get; set; }
+    public string? OrgId { get; set; }
+    public string EntityType { get; set; } = string.Empty;
+    public string EntityId { get; set; } = string.Empty;
+    public ChangeOperation Operation { get; set; } = ChangeOperation.Create;
+    public string BeforeJson { get; set; } = string.Empty;
+    public string AfterJson { get; set; } = string.Empty;
+    public string ChangedFields { get; set; } = string.Empty;
+    public string Summary { get; set; } = string.Empty;
+    public string ActorUserId { get; set; } = string.Empty;
+    public string ActorName { get; set; } = string.Empty;
+    public RoomRole ActorRole { get; set; } = RoomRole.Owner;
+    public string DeviceInfo { get; set; } = string.Empty;
+    public string PrevHash { get; set; } = "GENESIS";
+    public string RowHash { get; set; } = string.Empty;
+    public long CreatedAt { get; set; } = DateTime.UtcNow.Ticks;
+}
+
+public sealed class ReconciliationPeriod : EntityBase
+{
+    public string RoomId { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public long PeriodStartTicks { get; set; }
+    public long PeriodEndTicks { get; set; }
+    public decimal OpeningBalance { get; set; }
+    public decimal ExpectedIn { get; set; }
+    public decimal ExpensesOut { get; set; }
+    public decimal DisbursementsOut { get; set; }
+    public decimal CountedCash { get; set; }
+    public decimal Variance { get; set; }
+    public decimal CarryForwardBalance { get; set; }
+    public string ClosedByUserId { get; set; } = string.Empty;
+    public string ClosedByName { get; set; } = string.Empty;
+    public string Notes { get; set; } = string.Empty;
 }

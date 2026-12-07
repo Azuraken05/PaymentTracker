@@ -546,6 +546,8 @@ public sealed class SimulatedCloudApi : ICloudApi
         var roster = new List<RosterStudent>();
         var turnovers = new List<CashTurnover>();
         var audits = new List<AuditLog>();
+        var disbursements = new List<Disbursement>();
+        var changeLogs = new List<ChangeLogEntry>();
 
         foreach (var rec in records)
         {
@@ -569,6 +571,12 @@ public sealed class SimulatedCloudApi : ICloudApi
                 case "AuditLog":
                     if (JsonSerializer.Deserialize<AuditLog>(rec.PayloadJson) is { } a) audits.Add(a);
                     break;
+                case "Disbursement":
+                    if (JsonSerializer.Deserialize<Disbursement>(rec.PayloadJson) is { } d) disbursements.Add(d);
+                    break;
+                case "ChangeLog":
+                    if (JsonSerializer.Deserialize<ChangeLogEntry>(rec.PayloadJson) is { } cl) changeLogs.Add(cl);
+                    break;
             }
         }
 
@@ -582,7 +590,9 @@ public sealed class SimulatedCloudApi : ICloudApi
             roster,
             turnovers,
             audits,
-            revoked);
+            revoked,
+            disbursements,
+            changeLogs);
     }
 
     public Task<MediaUploadUrlResult> RequestUploadUrlAsync(string roomId, string fileName, string contentType, CancellationToken ct = default)
@@ -665,4 +675,114 @@ public sealed class SimulatedCloudApi : ICloudApi
             .Cast<Entitlement>()
             .ToList();
     }
+
+    private async Task EnsureOrgTablesAsync(SQLiteAsyncConnection db)
+    {
+        await db.ExecuteAsync("CREATE TABLE IF NOT EXISTS \"SimOrgs\" (\"Id\" TEXT PRIMARY KEY, \"PayloadJson\" TEXT NOT NULL);");
+        await db.ExecuteAsync("CREATE TABLE IF NOT EXISTS \"SimOrgMembers\" (\"Key\" TEXT PRIMARY KEY, \"OrgId\" TEXT NOT NULL, \"PayloadJson\" TEXT NOT NULL);");
+        await db.ExecuteAsync("CREATE TABLE IF NOT EXISTS \"SimOrgPolicies\" (\"OrgId\" TEXT PRIMARY KEY, \"PayloadJson\" TEXT NOT NULL);");
+        await db.ExecuteAsync("CREATE TABLE IF NOT EXISTS \"SimOrgCatalogs\" (\"OrgId\" TEXT PRIMARY KEY, \"PayloadJson\" TEXT NOT NULL);");
+    }
+
+    public async Task<IReadOnlyList<Org>> GetOrgsAsync(CancellationToken ct = default)
+    {
+        var db = await GetDbAsync();
+        await EnsureOrgTablesAsync(db);
+        var rows = await db.QueryAsync<SimplePayloadRow>("SELECT \"Id\", \"PayloadJson\" FROM \"SimOrgs\";");
+        return rows.Select(r => JsonSerializer.Deserialize<Org>(r.PayloadJson)).Where(x => x is not null).Cast<Org>().ToList();
+    }
+
+    public async Task<Org?> CreateOrUpdateOrgAsync(Org org, CancellationToken ct = default)
+    {
+        var db = await GetDbAsync();
+        await EnsureOrgTablesAsync(db);
+        org.UpdatedAt = DateTime.UtcNow.Ticks;
+        await db.ExecuteAsync("INSERT OR REPLACE INTO \"SimOrgs\" (\"Id\", \"PayloadJson\") VALUES (?, ?);", org.Id, JsonSerializer.Serialize(org));
+        return org;
+    }
+
+    public async Task<IReadOnlyList<OrgMember>> GetOrgMembersAsync(string orgId, CancellationToken ct = default)
+    {
+        var db = await GetDbAsync();
+        await EnsureOrgTablesAsync(db);
+        var rows = await db.QueryAsync<SimplePayloadRow>("SELECT \"Key\" AS \"Id\", \"PayloadJson\" FROM \"SimOrgMembers\" WHERE \"OrgId\" = ?;", orgId);
+        return rows.Select(r => JsonSerializer.Deserialize<OrgMember>(r.PayloadJson)).Where(x => x is not null).Cast<OrgMember>().ToList();
+    }
+
+    public async Task<OrgMember?> RequestJoinOrgAsync(string orgId, CancellationToken ct = default)
+    {
+        var db = await GetDbAsync();
+        await EnsureOrgTablesAsync(db);
+        var mem = new OrgMember
+        {
+            OrgId = orgId,
+            UserId = _session.Current.UserId,
+            UserName = _session.Current.DisplayName,
+            UserEmail = _session.Current.Email,
+            Role = OrgRole.Pending
+        };
+        await db.ExecuteAsync("INSERT OR REPLACE INTO \"SimOrgMembers\" (\"Key\", \"OrgId\", \"PayloadJson\") VALUES (?, ?, ?);", $"{orgId}:{mem.UserId}", orgId, JsonSerializer.Serialize(mem));
+        return mem;
+    }
+
+    public async Task<bool> UpdateOrgMemberRoleAsync(string orgId, string userId, OrgRole role, CancellationToken ct = default)
+    {
+        var db = await GetDbAsync();
+        await EnsureOrgTablesAsync(db);
+        var rows = await db.QueryAsync<SimplePayloadRow>("SELECT \"Key\" AS \"Id\", \"PayloadJson\" FROM \"SimOrgMembers\" WHERE \"Key\" = ?;", $"{orgId}:{userId}");
+        var mem = rows.FirstOrDefault() is { } r ? JsonSerializer.Deserialize<OrgMember>(r.PayloadJson) : null;
+        if (mem is null) return false;
+        mem.Role = role;
+        mem.ApprovedBy = _session.Current.UserId;
+        mem.ApprovedAt = DateTime.UtcNow.Ticks;
+        mem.UpdatedAt = mem.ApprovedAt.Value;
+        await db.ExecuteAsync("INSERT OR REPLACE INTO \"SimOrgMembers\" (\"Key\", \"OrgId\", \"PayloadJson\") VALUES (?, ?, ?);", $"{orgId}:{userId}", orgId, JsonSerializer.Serialize(mem));
+        return true;
+    }
+
+    public async Task<IdentityFormatPolicy?> GetIdentityPolicyAsync(string orgId, CancellationToken ct = default)
+    {
+        var db = await GetDbAsync();
+        await EnsureOrgTablesAsync(db);
+        var rows = await db.QueryAsync<SimplePayloadRow>("SELECT \"OrgId\" AS \"Id\", \"PayloadJson\" FROM \"SimOrgPolicies\" WHERE \"OrgId\" = ?;", orgId);
+        return rows.FirstOrDefault() is { } r ? JsonSerializer.Deserialize<IdentityFormatPolicy>(r.PayloadJson) : IdentityFormatPolicy.CreateDefaultSti(orgId);
+    }
+
+    public async Task<bool> SaveIdentityPolicyAsync(string orgId, IdentityFormatPolicy policy, CancellationToken ct = default)
+    {
+        var db = await GetDbAsync();
+        await EnsureOrgTablesAsync(db);
+        policy.OrgId = orgId;
+        policy.UpdatedAt = DateTime.UtcNow.Ticks;
+        await db.ExecuteAsync("INSERT OR REPLACE INTO \"SimOrgPolicies\" (\"OrgId\", \"PayloadJson\") VALUES (?, ?);", orgId, JsonSerializer.Serialize(policy));
+        return true;
+    }
+
+    public async Task<(IReadOnlyList<Category> Categories, IReadOnlyList<CatalogItem> Items)> GetCatalogAsync(string orgId, CancellationToken ct = default)
+    {
+        var db = await GetDbAsync();
+        await EnsureOrgTablesAsync(db);
+        var rows = await db.QueryAsync<SimplePayloadRow>("SELECT \"OrgId\" AS \"Id\", \"PayloadJson\" FROM \"SimOrgCatalogs\" WHERE \"OrgId\" = ?;", orgId);
+        if (rows.FirstOrDefault() is { } r && JsonSerializer.Deserialize<CatalogBundle>(r.PayloadJson) is { } bundle)
+        {
+            return (bundle.Categories, bundle.Items);
+        }
+        return ([], []);
+    }
+
+    public async Task<bool> SaveCatalogAsync(string orgId, IReadOnlyList<Category> categories, IReadOnlyList<CatalogItem> items, CancellationToken ct = default)
+    {
+        var db = await GetDbAsync();
+        await EnsureOrgTablesAsync(db);
+        await db.ExecuteAsync("INSERT OR REPLACE INTO \"SimOrgCatalogs\" (\"OrgId\", \"PayloadJson\") VALUES (?, ?);", orgId, JsonSerializer.Serialize(new CatalogBundle(categories, items)));
+        return true;
+    }
+
+    private sealed class SimplePayloadRow
+    {
+        public string Id { get; set; } = string.Empty;
+        public string PayloadJson { get; set; } = string.Empty;
+    }
+
+    private sealed record CatalogBundle(IReadOnlyList<Category> Categories, IReadOnlyList<CatalogItem> Items);
 }

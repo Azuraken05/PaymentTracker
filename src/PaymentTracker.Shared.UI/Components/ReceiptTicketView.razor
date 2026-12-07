@@ -1,0 +1,49 @@
+@if (Payment is not null)
+{
+    <div class="pt-ticket pt-stack">
+        <div class="pt-between">
+            <strong>@(Room?.Name ?? "QR Payment Tracker")</strong>
+            <span class="pt-pill @(Payment.IsVoided ? "bad" : "ok")">@Payment.Status.ToString().ToUpperInvariant()</span>
+        </div>
+        <div class="mono" style="font-size:18px;font-weight:700;">@Payment.ReceiptNo</div>
+        <div class="mono" style="font-size:28px;font-weight:700;color:var(--accent);">@CurrencyFormatter.FormatPhp(Payment.Amount)</div>
+        <div><strong>Payer:</strong> @Payment.FullName</div>
+        @if (!string.IsNullOrWhiteSpace(Payment.StudentNumber))
+        {
+            <div><strong>ID:</strong> <span class="mono">@Payment.StudentNumber</span></div>
+        }
+        <div><strong>Mode:</strong> @Payment.PaymentMode</div>
+
+        @if (Items.Count > 0)
+        {
+            <div class="pt-table-wrap">
+                <table class="pt-table">
+                    <thead><tr><th>Item</th><th>Qty</th><th>Total</th></tr></thead>
+                    <tbody>
+                        @foreach (var item in Items)
+                        {
+                            <tr>
+                                <td>@item.ItemName <span class="small muted">(@item.CategoryName)</span></td>
+                                <td class="mono">@item.Quantity</td>
+                                <td class="mono">@CurrencyFormatter.FormatPhp(item.LineTotal)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        else
+        {
+            <div><strong>Purpose:</strong> @Payment.Purpose</div>
+        }
+
+        <div class="small muted">Issued: @(new DateTime(Payment.CreatedAt, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm")) · By @Payment.ActorAttribution</div>
+        <div class="mono small muted" style="word-break:break-all;background:var(--surface);padding:8px;border-radius:10px;">QR: @Payment.QrPayload</div>
+    </div>
+}
+
+@code {
+    [Parameter] public Payment? Payment { get; set; }
+    [Parameter] public Room? Room { get; set; }
+    [Parameter] public IReadOnlyList<PaymentItem> Items { get; set; } = [];
+}

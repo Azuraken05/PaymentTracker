@@ -1,0 +1,99 @@
+@page "/admin/org/catalog"
+@inject ILocalWorkspaceStore Store
+@inject ICloudApi CloudApi
+@inject ISessionService Session
+@inject AdminOrgCoordinator OrgCoord
+
+@if (org is null || !AdminUserGuardRails.CanAccessOrg(Session.Current.IsPlatformAdmin, Session.Current.IsCoAdmin, Session.Current.ActiveOrgId, org.Id))
+{
+    <NotAuthorizedPanel Message="403 Forbidden: Category Catalog is scoped to authorized organization admins." />
+}
+else
+{
+<div class="pt-stack">
+    <h1 style="margin:0;">Category &amp; Item Catalog</h1>
+    <div class="small muted">Define organization categories (Props, Division Shirt...) and default-priced items pushed to rooms.</div>
+
+    <div class="pt-two-pane">
+        <div class="pt-card pt-stack">
+            <strong>Categories (@categories.Count)</strong>
+            <div class="pt-row">
+                <input class="pt-input" style="flex:1;" @bind="newCatName" placeholder="Category Name (e.g., Membership)" />
+                <button class="pt-btn pt-btn-primary" @onclick="AddCategoryAsync">Add</button>
+            </div>
+            @foreach (var c in categories)
+            {
+                <button class="pt-btn @(selectedCategory?.Id == c.Id ? "pt-btn-accent" : "pt-btn-secondary")"
+                        @onclick="() => selectedCategory = c">
+                    @c.Name
+                </button>
+            }
+        </div>
+
+        <div class="pt-card pt-stack">
+            <strong>Items in @(selectedCategory?.Name ?? "Selected Category")</strong>
+            @if (selectedCategory is not null)
+            {
+                <div class="pt-row">
+                    <input class="pt-input" style="flex:1;" @bind="newItemName" placeholder="Item Name (e.g., Pom-poms)" />
+                    <input class="pt-input mono" style="width:110px;" type="number" @bind="newItemPrice" placeholder="Price ₱" />
+                    <button class="pt-btn pt-btn-primary" @onclick="AddItemAsync">Add Item</button>
+                </div>
+
+                @foreach (var item in items.Where(i => i.CategoryId == selectedCategory.Id))
+                {
+                    <div class="pt-between">
+                        <span><strong>@item.Name</strong></span>
+                        <span class="mono">@CurrencyFormatter.FormatPhp(item.DefaultUnitPrice ?? 0m)</span>
+                    </div>
+                }
+            }
+        </div>
+    </div>
+</div>
+}
+
+@code {
+    private Org? org;
+    private List<Category> categories = [];
+    private List<CatalogItem> items = [];
+    private Category? selectedCategory;
+    private string newCatName = string.Empty;
+    private string newItemName = string.Empty;
+    private decimal newItemPrice = 100m;
+
+    protected override async Task OnInitializedAsync()
+    {
+        org = await OrgCoord.GetTargetOrgAsync();
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (org is null) return;
+        categories = (await Store.GetCategoriesAsync(org.Id, null)).ToList();
+        items = (await Store.GetAllCatalogItemsAsync()).ToList();
+        selectedCategory ??= categories.FirstOrDefault();
+    }
+
+    private async Task AddCategoryAsync()
+    {
+        if (org is null || string.IsNullOrWhiteSpace(newCatName)) return;
+        var c = new Category { OrgId = org.Id, Name = newCatName.Trim(), SortOrder = categories.Count + 1, IsActive = true };
+        await Store.UpsertCategoryAsync(c);
+        categories.Add(c);
+        selectedCategory = c;
+        newCatName = string.Empty;
+        await CloudApi.SaveCatalogAsync(org.Id, categories, items);
+    }
+
+    private async Task AddItemAsync()
+    {
+        if (org is null || selectedCategory is null || string.IsNullOrWhiteSpace(newItemName)) return;
+        var item = new CatalogItem { CategoryId = selectedCategory.Id, Name = newItemName.Trim(), DefaultUnitPrice = newItemPrice, SortOrder = items.Count + 1 };
+        await Store.UpsertCatalogItemAsync(item);
+        items.Add(item);
+        newItemName = string.Empty;
+        await CloudApi.SaveCatalogAsync(org.Id, categories, items);
+    }
+}

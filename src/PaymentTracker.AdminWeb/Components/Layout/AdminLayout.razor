@@ -1,0 +1,393 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject ISessionService Session
+@inject ICloudApi CloudApi
+@inject CloudOptions CloudOpts
+@inject AdminOrgCoordinator OrgCoord
+@inject AdminSessionService AdminSession
+@inject NavigationManager Nav
+
+@if (!Session.Current.IsAuthenticated || !Session.Current.EmailVerified)
+{
+    <div class="pt-auth-page admin-theme">
+        <div class="pt-auth-box">
+            <div class="pt-brand-center">
+                <img src="_content/PaymentTracker.Shared.UI/img/logo.png" alt="QR Payment Tracker" class="pt-logo-img" />
+                <div>
+                    <h1 style="margin:0;font-size:22px;letter-spacing:-0.02em;">Admin Console</h1>
+                    <p class="muted small" style="margin:4px 0 8px;">Platform Operator &amp; Org Co-Admin Portal</p>
+                </div>
+                <button type="button" class="pt-backend-chip" @onclick="CycleBackend" title="Switch cloud backend">
+                    <MaterialIcon Name="cloud" Style="font-size:15px;" />
+                    <span>Backend: @BackendLabel</span>
+                </button>
+            </div>
+
+            @if (!pendingVerify)
+            {
+                <form @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
+                    <div class="pt-field">
+                        <label class="pt-field-label">Username or Email</label>
+                        <div class="pt-input-wrap">
+                            <span class="pt-input-icon" style="display:inline-flex;"><MaterialIcon Name="mail" Style="font-size:18px;" /></span>
+                            <input class="pt-input" type="text" @bind="email" placeholder="admin or coadmin@school.edu.ph" autocomplete="username" />
+                        </div>
+                    </div>
+
+                    <div class="pt-field">
+                        <div class="pt-between">
+                            <label class="pt-field-label">Password</label>
+                            <button type="button" class="pt-link-btn" @onclick="ForgotPasswordAsync" disabled="@busy">Forgot password?</button>
+                        </div>
+                        <div class="pt-input-wrap">
+                            <span class="pt-input-icon" style="display:inline-flex;"><MaterialIcon Name="lock" Style="font-size:18px;" /></span>
+                            <input class="pt-input" type="@(showPassword ? "text" : "password")" @bind="password" placeholder="Enter your password" autocomplete="current-password" />
+                            <button type="button" class="pt-eye-btn" @onclick="() => showPassword = !showPassword" aria-label="Toggle password visibility">
+                                <MaterialIcon Name="@(showPassword ? "visibility_off" : "visibility")" Style="font-size:18px;" />
+                            </button>
+                        </div>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(err))
+                    {
+                        <div class="pt-alert err">@err</div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(notice))
+                    {
+                        <div class="pt-alert ok">@notice</div>
+                    }
+
+                    <button type="submit" class="pt-btn pt-btn-primary" style="width:100%;justify-content:center;margin-top:14px;padding:11px 16px;" disabled="@busy">
+                        @(busy ? "Authenticating..." : "Sign In to Console")
+                    </button>
+                </form>
+                <p class="small muted" style="margin:12px 0 0;text-align:center;">
+                    Access is restricted to provisioned Platform Admins and licensed Org Co-Admins.
+                </p>
+            }
+            else
+            {
+                <div class="pt-stack">
+                    <h3 style="margin:0;">Verify Your Email</h3>
+                    <p class="muted small" style="margin:0;">
+                        Open the verification link sent to <strong>@Session.Current.Email</strong>@(CloudApi.IsSimulated ? " (or enter code 123456)" : ""):
+                    </p>
+                    @if (CloudApi.IsSimulated)
+                    {
+                        <input class="pt-input mono" @bind="verifyCode" placeholder="123456" />
+                    }
+                    @if (!string.IsNullOrWhiteSpace(err))
+                    {
+                        <div class="pt-alert err">@err</div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(notice))
+                    {
+                        <div class="pt-alert ok">@notice</div>
+                    }
+                    <button type="button" class="pt-btn pt-btn-primary" style="justify-content:center;" @onclick="VerifyAsync" disabled="@busy">Verify &amp; Enter Console</button>
+                    <div class="pt-between">
+                        <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="ResendVerificationAsync" disabled="@busy">Resend Email</button>
+                        <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="() => pendingVerify = false">Back</button>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+else if (!Session.Current.IsPlatformAdmin && !Session.Current.IsCoAdmin)
+{
+    <main class="pt-main">
+        <NotAuthorizedPanel Message="Your account is verified, but it does not have Platform Admin or Org Co-Admin privileges." />
+    </main>
+}
+else
+{
+    var isPlatformRoute = IsPlatformPath();
+    var isOrgRoute = IsOrgPath();
+
+    @if (isPlatformRoute && !Session.Current.IsPlatformAdmin)
+    {
+        <main class="pt-main">
+            <NotAuthorizedPanel Message="403 Forbidden: Org Co-Admins cannot access Platform Operator routes (/admin/platform/*)." />
+        </main>
+    }
+    else if (!isPlatformRoute && !Session.Current.IsCoAdmin && !(Session.Current.IsPlatformAdmin && !string.IsNullOrWhiteSpace(Session.Current.ActingOrgId)))
+    {
+        @if (isOrgRoute && Session.Current.IsPlatformAdmin)
+        {
+            <main class="pt-main">
+                <NotAuthorizedPanel Message="Select an organization from All Orgs -> Manage Org before opening an Org Co-Admin view." />
+            </main>
+        }
+        else
+        {
+            @RenderPlatformShell()
+        }
+    }
+    else if (isPlatformRoute)
+    {
+        @RenderPlatformShell()
+    }
+    else
+    {
+        @RenderOrgShell()
+    }
+}
+
+@code {
+    private bool pendingVerify;
+    private bool busy;
+    private bool showPassword;
+    private string email = string.Empty;
+    private string password = string.Empty;
+    private string verifyCode = "123456";
+    private string err = string.Empty;
+    private string notice = string.Empty;
+    private Org? currentOrg;
+
+    private string BackendLabel => CloudOpts.EffectiveMode.ToString();
+
+    protected override void OnInitialized()
+    {
+        Nav.LocationChanged += OnLocationChanged;
+        Session.SessionChanged += OnSessionChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Session.Current.IsAuthenticated)
+        {
+            currentOrg = await OrgCoord.GetTargetOrgAsync();
+        }
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+        => InvokeAsync(async () =>
+        {
+            if (Session.Current.IsAuthenticated)
+            {
+                currentOrg = await OrgCoord.GetTargetOrgAsync();
+            }
+            StateHasChanged();
+        });
+
+    private void OnSessionChanged(object? sender, UserSessionState state)
+        => InvokeAsync(async () =>
+        {
+            if (state.IsAuthenticated)
+            {
+                currentOrg = await OrgCoord.GetTargetOrgAsync();
+            }
+            StateHasChanged();
+        });
+
+    public void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+        Session.SessionChanged -= OnSessionChanged;
+    }
+
+    private string RelativePath() => Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].Trim('/');
+
+    private bool IsPlatformPath()
+    {
+        var rel = RelativePath();
+        return rel.StartsWith("admin/platform", StringComparison.OrdinalIgnoreCase)
+            || (string.IsNullOrEmpty(rel) && Session.Current.IsPlatformAdmin && !Session.Current.IsCoAdmin);
+    }
+
+    private bool IsOrgPath()
+    {
+        var rel = RelativePath();
+        return rel.StartsWith("admin/org", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private RenderFragment RenderPlatformShell() => __builder =>
+    {
+        <div class="pt-shell">
+            <aside class="pt-rail platform-rail">
+                <div class="pt-rail-brand">
+                    <img src="_content/PaymentTracker.Shared.UI/img/logo.png" alt="Logo" class="pt-rail-logo" />
+                    <div>
+                        <div style="font-weight:700;">Platform Operator</div>
+                        <div class="small" style="opacity:0.78;">@Session.Current.Email</div>
+                    </div>
+                </div>
+
+                <NavLink class="pt-nav-link" href="/admin/platform/orgs" Match="NavLinkMatch.Prefix"><MaterialIcon Name="domain" /><span>All Orgs</span></NavLink>
+                <NavLink class="pt-nav-link" href="/admin/platform/licenses" Match="NavLinkMatch.Prefix"><MaterialIcon Name="verified" /><span>Licenses &amp; Seats</span></NavLink>
+                <NavLink class="pt-nav-link" href="/admin/platform/users" Match="NavLinkMatch.Prefix"><MaterialIcon Name="manage_accounts" /><span>Global Users</span></NavLink>
+                <NavLink class="pt-nav-link" href="/admin/platform/billing" Match="NavLinkMatch.Prefix"><MaterialIcon Name="payments" /><span>Platform Billing</span></NavLink>
+                <NavLink class="pt-nav-link" href="/admin/platform/metrics" Match="NavLinkMatch.Prefix"><MaterialIcon Name="monitoring" /><span>Platform Metrics</span></NavLink>
+
+                <div style="margin-top:auto;" class="pt-stack">
+                    @if (Session.Current.IsCoAdmin)
+                    {
+                        <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick='() => Nav.NavigateTo("/admin/org/overview")'>Switch to Org Console</button>
+                    }
+                    <span class="pt-pill warn" style="justify-content:center;">PLATFORM ADMIN</span>
+                    <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="SignOutAndResetAsync">Sign Out</button>
+                </div>
+            </aside>
+
+            <main class="pt-main">
+                <div class="pt-tier-banner platform">
+                    <span>Tier A · Platform Operator Scope (All Organizations &amp; Global Users)</span>
+                    <span class="mono small">@Session.Current.DisplayName (@Session.Current.Email)</span>
+                </div>
+                @Body
+            </main>
+        </div>
+    };
+
+    private RenderFragment RenderOrgShell() => __builder =>
+    {
+        <div class="pt-shell">
+            <aside class="pt-rail org-rail">
+                <div class="pt-rail-brand">
+                    <img src="_content/PaymentTracker.Shared.UI/img/logo.png" alt="Logo" class="pt-rail-logo" />
+                    <div>
+                        <div style="font-weight:700;">@(currentOrg?.Name ?? "Org Console")</div>
+                        <div class="small" style="opacity:0.85;">@Session.Current.DisplayName (@Session.Current.Email)</div>
+                    </div>
+                </div>
+
+                <NavLink class="pt-nav-link" href="/admin/org/overview" Match="NavLinkMatch.All"><MaterialIcon Name="analytics" /><span>Org Overview</span></NavLink>
+                <NavLink class="pt-nav-link" href="/admin/org/members" Match="NavLinkMatch.Prefix"><MaterialIcon Name="groups" /><span>Admit List &amp; Users</span></NavLink>
+                <NavLink class="pt-nav-link" href="/admin/org/policy" Match="NavLinkMatch.Prefix"><MaterialIcon Name="badge" /><span>Identity Format Policy</span></NavLink>
+                <NavLink class="pt-nav-link" href="/admin/org/catalog" Match="NavLinkMatch.Prefix"><MaterialIcon Name="category" /><span>Category Catalog</span></NavLink>
+                <NavLink class="pt-nav-link" href="/admin/org/branding" Match="NavLinkMatch.Prefix"><MaterialIcon Name="tune" /><span>Org Branding</span></NavLink>
+                <NavLink class="pt-nav-link" href="/admin/org/tracker" Match="NavLinkMatch.Prefix"><MaterialIcon Name="fact_check" /><span>Org Change History</span></NavLink>
+
+                <div style="margin-top:auto;" class="pt-stack">
+                    @if (Session.Current.IsPlatformAdmin)
+                    {
+                        <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="ExitOrgContextAsync">Exit to Platform Console</button>
+                    }
+                    <span class="pt-pill ok" style="justify-content:center;">ORG CO-ADMIN</span>
+                    <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="SignOutAndResetAsync">Sign Out</button>
+                </div>
+            </aside>
+
+            <main class="pt-main">
+                <div class="pt-tier-banner org">
+                    <span>Tier B · Org Co-Admin Scope: <strong>@(currentOrg?.Name ?? "Organization")</strong></span>
+                    <span class="mono small">Co-Admin: @Session.Current.DisplayName · @Session.Current.Email</span>
+                </div>
+                @Body
+            </main>
+        </div>
+    };
+
+    private void ExitOrgContextAsync()
+    {
+        AdminSession.SetActingOrg(null);
+        Nav.NavigateTo("/admin/platform/orgs");
+    }
+
+    private async Task SignOutAndResetAsync()
+    {
+        await Session.SignOutAsync();
+        Nav.NavigateTo("/");
+    }
+
+    private void CycleBackend()
+    {
+        CloudOpts.PreferredMode = CloudOpts.PreferredMode == CloudBackendMode.Simulated
+            ? CloudBackendMode.Firebase
+            : CloudBackendMode.Simulated;
+    }
+
+    private static string NormalizeEmail(string raw)
+    {
+        var t = raw.Trim();
+        return t.Equals("admin", StringComparison.OrdinalIgnoreCase) ? "admin@paymenttracker.app" : t;
+    }
+
+    private async Task SubmitAsync()
+    {
+        err = string.Empty;
+        notice = string.Empty;
+        var cleanEmail = NormalizeEmail(email);
+        if (string.IsNullOrWhiteSpace(cleanEmail) || !cleanEmail.Contains('@'))
+        {
+            err = "Please enter a valid username or email address.";
+            return;
+        }
+        busy = true;
+        try
+        {
+            await OrgCoord.EnsureSeededAsync();
+            var res = await CloudApi.LoginAsync(cleanEmail, password);
+            if (!res.Success) { err = res.ErrorMessage ?? "Sign in failed."; return; }
+            await Session.SetCloudSessionAsync(res);
+            if (!res.EmailVerified) { pendingVerify = true; return; }
+            await OrgCoord.EnsureSeededAsync();
+            currentOrg = await OrgCoord.GetTargetOrgAsync();
+            if (Session.Current.IsPlatformAdmin)
+                Nav.NavigateTo("/admin/platform/orgs");
+            else if (Session.Current.IsCoAdmin)
+                Nav.NavigateTo("/admin/org/overview");
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task ForgotPasswordAsync()
+    {
+        err = string.Empty;
+        notice = string.Empty;
+        var cleanEmail = NormalizeEmail(email);
+        if (string.IsNullOrWhiteSpace(cleanEmail) || !cleanEmail.Contains('@'))
+        {
+            err = "Enter your email address first to reset your password.";
+            return;
+        }
+        busy = true;
+        try
+        {
+            var sent = await CloudApi.ForgotPasswordAsync(cleanEmail);
+            notice = sent ? "Password reset link sent to your email." : string.Empty;
+            if (!sent) err = "Could not send password reset email.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task ResendVerificationAsync()
+    {
+        err = string.Empty;
+        notice = string.Empty;
+        busy = true;
+        try
+        {
+            var sent = await CloudApi.ResendVerificationEmailAsync();
+            notice = sent ? "Verification email resent." : string.Empty;
+            if (!sent) err = "Could not resend verification email right now.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task VerifyAsync()
+    {
+        err = string.Empty;
+        var ok = await CloudApi.VerifyEmailAsync(Session.Current.Email, CloudApi.IsSimulated ? verifyCode : "FIREBASE_LINK");
+        if (!ok) { err = "Invalid verification code."; return; }
+        await Session.SetCloudSessionAsync(new AuthResult(
+            true, Session.Current.UserId, Session.Current.DisplayName, Session.Current.Email, true,
+            await Session.GetAccessTokenAsync(), await Session.GetRefreshTokenAsync()));
+        pendingVerify = false;
+        await OrgCoord.EnsureSeededAsync();
+        if (Session.Current.IsPlatformAdmin)
+            Nav.NavigateTo("/admin/platform/orgs");
+        else if (Session.Current.IsCoAdmin)
+            Nav.NavigateTo("/admin/org/overview");
+    }
+}

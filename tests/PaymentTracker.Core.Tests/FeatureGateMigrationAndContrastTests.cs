@@ -18,17 +18,13 @@ public sealed class FeatureGateMigrationAndContrastTests
         var room2 = new Room { Id = "r2", CreatedAt = 2 };
         var room3 = new Room { Id = "r3", CreatedAt = 3 };
 
-        // Guest mode requires account for cloud & Pro features
-        Assert.Equal(FeatureGateStatus.RequiresAccount, gate.Check(Feature.ExcelExport, AccountMode.Guest, [], room1).Status);
-        Assert.Equal(FeatureGateStatus.RequiresAccount, gate.Check(Feature.CreateCloudRoom, AccountMode.Guest, []).Status);
-        Assert.True(gate.ShouldShowAds([], room1));
-
         // Free Cloud account: 2 active rooms allowed, 3rd hits limit; Excel requires Pro
-        Assert.Equal(FeatureGateStatus.Allowed, gate.Check(Feature.CreateCloudRoom, AccountMode.Cloud, [], currentCount: 1).Status);
-        Assert.Equal(FeatureGateStatus.LimitReached, gate.Check(Feature.CreateCloudRoom, AccountMode.Cloud, [], currentCount: 2).Status);
-        Assert.Equal(FeatureGateStatus.Allowed, gate.Check(Feature.InviteMember, AccountMode.Cloud, [], room1, currentCount: 2).Status);
-        Assert.Equal(FeatureGateStatus.LimitReached, gate.Check(Feature.InviteMember, AccountMode.Cloud, [], room1, currentCount: 3).Status);
-        Assert.Equal(FeatureGateStatus.RequiresPro, gate.Check(Feature.ExcelExport, AccountMode.Cloud, [], room1).Status);
+        Assert.True(gate.ShouldShowAds([], room1));
+        Assert.Equal(FeatureGateStatus.Allowed, gate.Check(Feature.CreateCloudRoom, [], currentCount: 1).Status);
+        Assert.Equal(FeatureGateStatus.LimitReached, gate.Check(Feature.CreateCloudRoom, [], currentCount: 2).Status);
+        Assert.Equal(FeatureGateStatus.Allowed, gate.Check(Feature.InviteMember, [], room1, currentCount: 2).Status);
+        Assert.Equal(FeatureGateStatus.LimitReached, gate.Check(Feature.InviteMember, [], room1, currentCount: 3).Status);
+        Assert.Equal(FeatureGateStatus.RequiresPro, gate.Check(Feature.ExcelExport, [], room1).Status);
 
         // Room Pro unlocks room1 only & hides ads in room1
         var roomPro = new Entitlement
@@ -38,8 +34,8 @@ public sealed class FeatureGateMigrationAndContrastTests
             HasRemoveAds = true,
             ExpiresAt = DateTime.UtcNow.AddDays(30).Ticks
         };
-        Assert.Equal(FeatureGateStatus.Allowed, gate.Check(Feature.ExcelExport, AccountMode.Cloud, [roomPro], room1).Status);
-        Assert.Equal(FeatureGateStatus.RequiresPro, gate.Check(Feature.ExcelExport, AccountMode.Cloud, [roomPro], room2).Status);
+        Assert.Equal(FeatureGateStatus.Allowed, gate.Check(Feature.ExcelExport, [roomPro], room1).Status);
+        Assert.Equal(FeatureGateStatus.RequiresPro, gate.Check(Feature.ExcelExport, [roomPro], room2).Status);
         Assert.False(gate.ShouldShowAds([roomPro], room1));
         Assert.True(gate.ShouldShowAds([roomPro], room2));
 
@@ -50,8 +46,8 @@ public sealed class FeatureGateMigrationAndContrastTests
             Plan = PlanTier.ProMonthly,
             ExpiresAt = DateTime.UtcNow.AddDays(-1).Ticks
         };
-        Assert.False(gate.IsRoomOverLimitReadOnly(AccountMode.Cloud, [expiredMonthly], room1, [room1, room2, room3]));
-        Assert.True(gate.IsRoomOverLimitReadOnly(AccountMode.Cloud, [expiredMonthly], room3, [room1, room2, room3]));
+        Assert.False(gate.IsRoomOverLimitReadOnly([expiredMonthly], room1, [room1, room2, room3]));
+        Assert.True(gate.IsRoomOverLimitReadOnly([expiredMonthly], room3, [room1, room2, room3]));
     }
 
     [Fact]

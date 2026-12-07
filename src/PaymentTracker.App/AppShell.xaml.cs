@@ -13,6 +13,8 @@ public partial class AppShell : Shell
         Routing.RegisterRoute(nameof(EditReceiptPage), typeof(EditReceiptPage));
         Routing.RegisterRoute(nameof(ReceiptDetailPage), typeof(ReceiptDetailPage));
         Routing.RegisterRoute(nameof(AddExpensePage), typeof(AddExpensePage));
+        Routing.RegisterRoute(nameof(AddDisbursementPage), typeof(AddDisbursementPage));
+        Routing.RegisterRoute(nameof(ChangeLogPage), typeof(ChangeLogPage));
         Routing.RegisterRoute(nameof(CashCountPage), typeof(CashCountPage));
         Routing.RegisterRoute(nameof(TurnoverDetailPage), typeof(TurnoverDetailPage));
         Routing.RegisterRoute(nameof(RoomSwitcherPage), typeof(RoomSwitcherPage));

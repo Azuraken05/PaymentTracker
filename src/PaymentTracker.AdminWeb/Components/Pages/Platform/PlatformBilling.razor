@@ -1,0 +1,53 @@
+@page "/admin/platform/billing"
+@inject ISessionService Session
+@inject AdminOrgCoordinator OrgCoord
+
+@if (!Session.Current.IsPlatformAdmin)
+{
+    <NotAuthorizedPanel Message="403 Forbidden: Platform Billing is restricted to Platform Admins." />
+}
+else
+{
+    <div class="pt-stack">
+        <div>
+            <h1 style="margin:0;">Platform Billing &amp; Promo Grants</h1>
+            <div class="small muted">Active organization seat allocations and user Pro entitlements</div>
+        </div>
+
+        <div class="pt-grid">
+            <StatCard Label="Active Org Licenses" Value="@licenses.Count(l => l.IsActive).ToString()" Icon="verified" />
+            <StatCard Label="Total Licensed Seats" Value="@licenses.Where(l => l.IsActive).Sum(l => l.MaxSeats).ToString()" Icon="groups" />
+            <StatCard Label="Promo / Licensed Users" Value="@users.Count(u => !string.IsNullOrWhiteSpace(u.PromoNote)).ToString()" Icon="workspace_premium" />
+        </div>
+
+        <div class="pt-card pt-stack">
+            <strong>Active Promo &amp; Licensed Accounts</strong>
+            <div class="pt-table-wrap">
+                <table class="pt-table">
+                    <thead><tr><th>User</th><th>Email</th><th>Plan / Source</th></tr></thead>
+                    <tbody>
+                        @foreach (var u in users.Where(u => !string.IsNullOrWhiteSpace(u.PromoNote)))
+                        {
+                            <tr>
+                                <td><strong>@u.FullName</strong></td>
+                                <td class="mono">@u.Email</td>
+                                <td><span class="pt-pill ok">@u.PromoNote</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<CampusLicenseItem> licenses = [];
+    private List<DirectoryUserItem> users = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        licenses = (await OrgCoord.GetLicensesAsync()).ToList();
+        users = (await OrgCoord.GetGlobalUsersAsync()).ToList();
+    }
+}

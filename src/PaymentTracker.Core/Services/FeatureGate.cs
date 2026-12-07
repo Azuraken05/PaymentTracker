@@ -49,15 +49,14 @@ public interface IFeatureGate
 {
     FeatureGateResult Check(
         Feature feature,
-        AccountMode accountMode,
         IReadOnlyList<Entitlement> entitlements,
         Room? room = null,
         int? currentCount = null);
 
-    bool HasProForRoom(AccountMode accountMode, IReadOnlyList<Entitlement> entitlements, Room? room);
+    bool HasProForRoom(IReadOnlyList<Entitlement> entitlements, Room? room);
     bool ShouldShowAds(IReadOnlyList<Entitlement> entitlements, Room? activeRoom);
-    string GetPlanDisplaySummary(AccountMode accountMode, IReadOnlyList<Entitlement> entitlements, Room? activeRoom);
-    bool IsRoomOverLimitReadOnly(AccountMode accountMode, IReadOnlyList<Entitlement> entitlements, Room room, IReadOnlyList<Room> allActiveCloudRooms);
+    string GetPlanDisplaySummary(IReadOnlyList<Entitlement> entitlements, Room? activeRoom);
+    bool IsRoomOverLimitReadOnly(IReadOnlyList<Entitlement> entitlements, Room room, IReadOnlyList<Room> allActiveCloudRooms);
 }
 
 public sealed class FeatureGate : IFeatureGate
@@ -69,13 +68,8 @@ public sealed class FeatureGate : IFeatureGate
         _options = options ?? new MonetizationOptions();
     }
 
-    public bool HasProForRoom(AccountMode accountMode, IReadOnlyList<Entitlement> entitlements, Room? room)
+    public bool HasProForRoom(IReadOnlyList<Entitlement> entitlements, Room? room)
     {
-        if (accountMode != AccountMode.Cloud)
-        {
-            return false;
-        }
-
         var now = DateTime.UtcNow.Ticks;
         var active = entitlements.Where(e => e.IsActive(now)).ToList();
 
@@ -96,12 +90,8 @@ public sealed class FeatureGate : IFeatureGate
         return false;
     }
 
-    public bool HasUserPro(AccountMode accountMode, IReadOnlyList<Entitlement> entitlements)
+    public bool HasUserPro(IReadOnlyList<Entitlement> entitlements)
     {
-        if (accountMode != AccountMode.Cloud)
-        {
-            return false;
-        }
         var now = DateTime.UtcNow.Ticks;
         return entitlements.Any(e => e.IsActive(now) && (e.Plan == PlanTier.ProMonthly || e.Plan == PlanTier.OrgLicense));
     }
@@ -131,29 +121,12 @@ public sealed class FeatureGate : IFeatureGate
 
     public FeatureGateResult Check(
         Feature feature,
-        AccountMode accountMode,
         IReadOnlyList<Entitlement> entitlements,
         Room? room = null,
         int? currentCount = null)
     {
-        if (accountMode == AccountMode.Guest)
-        {
-            return feature switch
-            {
-                Feature.CloudSync => FeatureGateResult.NeedAccount(feature, "Create a free account to back up and sync across devices."),
-                Feature.CreateCloudRoom => FeatureGateResult.NeedAccount(feature, "Create a free account to create shared cloud rooms."),
-                Feature.InviteMember => FeatureGateResult.NeedAccount(feature, "Create a free account to invite officers into a room."),
-                Feature.CashTurnoverApproval => FeatureGateResult.NeedAccount(feature, "Collector-to-Owner cash turnover approvals require a Cloud account. You can still use Cash Count to close the day locally."),
-                Feature.ExcelExport => FeatureGateResult.NeedAccount(feature, "Create a free account and upgrade to Pro to export multi-sheet Excel reports."),
-                Feature.CustomReceiptBranding => FeatureGateResult.NeedAccount(feature, "Create a free account and upgrade to Pro to customize receipt prefix and footer."),
-                Feature.ProTheme => FeatureGateResult.NeedAccount(feature, "Create a free account and upgrade to Pro to unlock all color palettes and custom accents."),
-                Feature.RemoveAds => FeatureGateResult.Allow(feature),
-                _ => FeatureGateResult.NeedAccount(feature, "Create a free account to use this feature.")
-            };
-        }
-
-        var roomHasPro = HasProForRoom(accountMode, entitlements, room);
-        var userHasPro = HasUserPro(accountMode, entitlements);
+        var roomHasPro = HasProForRoom(entitlements, room);
+        var userHasPro = HasUserPro(entitlements);
 
         return feature switch
         {
@@ -182,16 +155,15 @@ public sealed class FeatureGate : IFeatureGate
     }
 
     public bool IsRoomOverLimitReadOnly(
-        AccountMode accountMode,
         IReadOnlyList<Entitlement> entitlements,
         Room room,
         IReadOnlyList<Room> allActiveCloudRooms)
     {
-        if (accountMode != AccountMode.Cloud || room.IsLocalWorkspace || room.IsArchived)
+        if (room.IsLocalWorkspace || room.IsArchived)
         {
             return false;
         }
-        if (HasUserPro(accountMode, entitlements))
+        if (HasUserPro(entitlements))
         {
             return false;
         }
@@ -205,13 +177,8 @@ public sealed class FeatureGate : IFeatureGate
         return index >= _options.FreeMaxActiveCloudRooms;
     }
 
-    public string GetPlanDisplaySummary(AccountMode accountMode, IReadOnlyList<Entitlement> entitlements, Room? activeRoom)
+    public string GetPlanDisplaySummary(IReadOnlyList<Entitlement> entitlements, Room? activeRoom)
     {
-        if (accountMode == AccountMode.Guest)
-        {
-            return "Guest (Local Only)";
-        }
-
         var now = DateTime.UtcNow.Ticks;
         var active = entitlements.Where(e => e.IsActive(now)).ToList();
 

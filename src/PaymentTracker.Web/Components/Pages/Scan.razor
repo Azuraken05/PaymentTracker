@@ -1,0 +1,50 @@
+@page "/scan"
+@inject LedgerWorkspaceService Workspace
+@inject IJSRuntime JS
+
+<div class="pt-form-wrap pt-stack">
+    <h1 style="margin:0;">QR Receipt Verifier</h1>
+    <div class="pt-card pt-stack">
+        <div class="pt-row">
+            <button class="pt-btn pt-btn-secondary" @onclick="ToggleCameraAsync">@(camRunning ? "Stop Camera" : "Start Camera Preview")</button>
+        </div>
+        <video id="pt-qr-video" style="width:100%;max-height:280px;border-radius:12px;background:#0f172a;display:@(camRunning ? "block" : "none");"></video>
+        <label class="small muted">Or paste scanned Receipt / Turnover / Invite QR payload:</label>
+        <div class="pt-row">
+            <input class="pt-input mono" style="flex:1;" @bind="payload" placeholder="RCP-20261207-XXXXXX|SIGNATURE..." />
+            <button class="pt-btn pt-btn-accent" @onclick="VerifyAsync">Verify Signature</button>
+        </div>
+    </div>
+
+    @if (result is not null)
+    {
+        <div class="pt-card pt-stack">
+            <div class="pt-row">
+                <span class="pt-pill @(result.Verdict == QrVerificationVerdict.AuthenticAndValid ? "ok" : "bad")">@result.Verdict</span>
+                <strong>@result.Title</strong>
+            </div>
+            <div>@result.Subtitle</div>
+        </div>
+    }
+</div>
+
+@code {
+    private string payload = string.Empty;
+    private QrVerificationResult? result;
+    private bool camRunning;
+
+    private async Task ToggleCameraAsync()
+    {
+        if (camRunning)
+        {
+            await JS.InvokeVoidAsync("ptWeb.stopCamera");
+            camRunning = false;
+        }
+        else
+        {
+            camRunning = await JS.InvokeAsync<bool>("ptWeb.startCamera", "pt-qr-video");
+        }
+    }
+
+    private async Task VerifyAsync() => result = await Workspace.VerifyQrPayloadAsync(payload);
+}

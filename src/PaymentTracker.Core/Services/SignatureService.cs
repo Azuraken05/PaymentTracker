@@ -25,11 +25,61 @@ public static class SignatureService
     public static string GenerateTurnoverSlipNo(long utcTicks) =>
         GenerateReceiptNo("TRN", utcTicks);
 
+    public static string GenerateBatchReceiptNo(string? prefix, long utcTicks)
+    {
+        var cleanPrefix = string.IsNullOrWhiteSpace(prefix)
+            ? Room.DefaultReceiptPrefix
+            : new string(prefix.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+        if (cleanPrefix.Length < 2) cleanPrefix = Room.DefaultReceiptPrefix;
+        if (cleanPrefix.Length > 6) cleanPrefix = cleanPrefix[..6];
+
+        var datePart = new DateTime(utcTicks, DateTimeKind.Utc).ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        Span<byte> random = stackalloc byte[3];
+        RandomNumberGenerator.Fill(random);
+        var hexPart = Convert.ToHexString(random);
+        return $"{cleanPrefix}-B-{datePart}-{hexPart}";
+    }
+
+    public static string ComputeItemsHash(IEnumerable<PaymentItem> items)
+    {
+        var canonical = string.Join(';', items
+            .OrderBy(i => i.CategoryId, StringComparer.Ordinal)
+            .ThenBy(i => i.ItemName, StringComparer.Ordinal)
+            .Select(i => $"{i.CategoryId}|{i.ItemName.Trim()}|{i.Quantity}|{i.UnitPrice.ToString("0.00", CultureInfo.InvariantCulture)}|{i.LineTotal.ToString("0.00", CultureInfo.InvariantCulture)}"));
+        if (string.IsNullOrEmpty(canonical))
+        {
+            return string.Empty;
+        }
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
+        return Convert.ToHexString(hash)[..16];
+    }
+
     /// <summary>
     /// Computes HMAC-SHA256 Base64Url signature for a Payment receipt:
-    /// receiptNo|sectionId|firstName|lastName|amount|paymentMode|referenceNumber|createdAt
+    /// v1: receiptNo|sectionId|firstName|lastName|amount|paymentMode|referenceNumber|createdAt
+    /// v2 (multi-item): appends |itemsHash when ItemsHash is populated.
     /// </summary>
     public static string ComputePaymentSignature(string roomSigningSecret, Payment payment)
+    {
+        var canonical = string.Join('|',
+            payment.ReceiptNo,
+            payment.SectionId,
+            payment.FirstName.Trim(),
+            payment.LastName.Trim(),
+            payment.Amount.ToString("0.00", CultureInfo.InvariantCulture),
+            payment.PaymentMode.Trim(),
+            payment.ReferenceNumber?.Trim() ?? string.Empty,
+            payment.CreatedAt.ToString(CultureInfo.InvariantCulture));
+
+        if (!string.IsNullOrWhiteSpace(payment.ItemsHash))
+        {
+            canonical = $"{canonical}|{payment.ItemsHash}";
+        }
+
+        return ComputeHmacBase64Url(roomSigningSecret, canonical);
+    }
+
+    public static string ComputeLegacyV1PaymentSignature(string roomSigningSecret, Payment payment)
     {
         var canonical = string.Join('|',
             payment.ReceiptNo,
@@ -90,6 +140,15 @@ public static class SignatureService
             if (ConstantTimeEquals(expectedMaui, scannedSignature))
             {
                 return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(payment.ItemsHash))
+            {
+                var expectedV1 = ComputeLegacyV1PaymentSignature(secret, payment);
+                if (ConstantTimeEquals(expectedV1, scannedSignature))
+                {
+                    return true;
+                }
             }
 
             var expectedLegacy = ComputeAndroidLegacySignatureHex(

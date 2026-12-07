@@ -4,7 +4,9 @@
              xmlns:zxing="clr-namespace:ZXing.Net.Maui.Controls;assembly=ZXing.Net.MAUI.Controls"
              xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
              xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
              x:Class="PaymentTracker.App.Views.ScanPage"
+             x:DataType="vm:ScanViewModel"
              Title="QR Verifier">
     <ContentPage.Resources>
         <conv:DynamicThemeColorConverter x:Key="DynColor" />

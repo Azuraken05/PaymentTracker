@@ -15,7 +15,15 @@ public sealed record WorkspaceBackupBundle(
     IReadOnlyList<Expense> Expenses,
     IReadOnlyList<RosterStudent> RosterStudents,
     IReadOnlyList<CashTurnover> CashTurnovers,
-    IReadOnlyList<AuditLog> AuditLogs);
+    IReadOnlyList<AuditLog> AuditLogs,
+    IReadOnlyList<PaymentItem>? PaymentItems = null,
+    IReadOnlyList<PaymentBatch>? PaymentBatches = null,
+    IReadOnlyList<Disbursement>? Disbursements = null,
+    IReadOnlyList<Category>? Categories = null,
+    IReadOnlyList<CatalogItem>? CatalogItems = null,
+    IdentityFormatPolicy? IdentityPolicy = null,
+    IReadOnlyList<ChangeLogEntry>? ChangeLogs = null,
+    IReadOnlyList<ReconciliationPeriod>? Reconciliations = null);
 
 public sealed class JsonBackupService
 {
@@ -46,9 +54,17 @@ public sealed class JsonBackupService
         var roster = await _store.GetRosterByRoomAsync(roomId);
         var turnovers = await _store.GetTurnoversByRoomAsync(roomId);
         var logs = await _store.GetAuditLogsAsync(roomId);
+        var items = await _store.GetPaymentItemsByRoomAsync(roomId);
+        var batches = await _store.GetPaymentBatchesByRoomAsync(roomId);
+        var disbs = await _store.GetDisbursementsByRoomAsync(roomId);
+        var cats = await _store.GetCategoriesAsync(room.OrgId, roomId);
+        var catItems = await _store.GetAllCatalogItemsAsync();
+        var policy = await _store.GetIdentityPolicyAsync(room.OrgId, roomId);
+        var changeLogs = await _store.GetChangeLogsAsync(roomId);
+        var reconciliations = await _store.GetReconciliationsByRoomAsync(roomId);
 
         var bundle = new WorkspaceBackupBundle(
-            BackupVersion: 3,
+            BackupVersion: 4,
             ExportedAt: DateTime.UtcNow.Ticks,
             RoomSigningSecret: secret,
             Room: room,
@@ -57,7 +73,15 @@ public sealed class JsonBackupService
             Expenses: expenses,
             RosterStudents: roster,
             CashTurnovers: turnovers,
-            AuditLogs: logs);
+            AuditLogs: logs,
+            PaymentItems: items,
+            PaymentBatches: batches,
+            Disbursements: disbs,
+            Categories: cats,
+            CatalogItems: catItems,
+            IdentityPolicy: policy,
+            ChangeLogs: changeLogs,
+            Reconciliations: reconciliations);
 
         await _workspaceService.AppendCustomAuditAsync(
             room,
@@ -88,6 +112,41 @@ public sealed class JsonBackupService
         foreach (var r in bundle.RosterStudents) await _store.UpsertRosterStudentAsync(r);
         foreach (var t in bundle.CashTurnovers) await _store.UpsertTurnoverAsync(t);
         foreach (var l in bundle.AuditLogs) await _store.AppendAuditLogAsync(l);
+        if (bundle.PaymentItems is not null)
+        {
+            foreach (var grp in bundle.PaymentItems.GroupBy(i => i.PaymentId))
+            {
+                await _store.UpsertPaymentItemsAsync(grp.Key, grp);
+            }
+        }
+        if (bundle.PaymentBatches is not null)
+        {
+            foreach (var b in bundle.PaymentBatches) await _store.UpsertPaymentBatchAsync(b);
+        }
+        if (bundle.Disbursements is not null)
+        {
+            foreach (var d in bundle.Disbursements) await _store.UpsertDisbursementAsync(d);
+        }
+        if (bundle.Categories is not null)
+        {
+            foreach (var c in bundle.Categories) await _store.UpsertCategoryAsync(c);
+        }
+        if (bundle.CatalogItems is not null)
+        {
+            foreach (var ci in bundle.CatalogItems) await _store.UpsertCatalogItemAsync(ci);
+        }
+        if (bundle.IdentityPolicy is not null)
+        {
+            await _store.UpsertIdentityPolicyAsync(bundle.IdentityPolicy);
+        }
+        if (bundle.ChangeLogs is not null)
+        {
+            foreach (var cl in bundle.ChangeLogs) await _store.AppendChangeLogAsync(cl);
+        }
+        if (bundle.Reconciliations is not null)
+        {
+            foreach (var rc in bundle.Reconciliations) await _store.UpsertReconciliationAsync(rc);
+        }
 
         await _workspaceService.AppendCustomAuditAsync(
             room,
@@ -99,163 +158,4 @@ public sealed class JsonBackupService
 
         return (room, bundle.Payments.Count);
     }
-}
-
-/// <summary>
-/// Migrates a Guest local workspace into a Cloud room after sign-up:
-/// backfills RoomId, ActorUserId, ActorName, ActorRole = Owner, marks rows Pending,
-/// enqueues SyncOutbox items, and never deletes local data until server acknowledges.
-/// </summary>
-public sealed class AccountUpgradeService
-{
-    private readonly ILocalWorkspaceStore _store;
-    private readonly ISessionService _session;
-    private readonly ISecretStore _secretStore;
-    private readonly ICloudApi _cloudApi;
-    private readonly IDeviceInfoService _deviceInfo;
-
-    public AccountUpgradeService(
-        ILocalWorkspaceStore store,
-        ISessionService session,
-        ISecretStore secretStore,
-        ICloudApi cloudApi,
-        IDeviceInfoService deviceInfo)
-    {
-        _store = store;
-        _session = session;
-        _secretStore = secretStore;
-        _cloudApi = cloudApi;
-        _deviceInfo = deviceInfo;
-    }
-
-    public async Task<Room?> MigrateGuestWorkspaceToCloudAsync(string roomPassword)
-    {
-        var rooms = await _store.GetRoomsAsync();
-        var guestRoom = rooms.FirstOrDefault(r => !r.IsDeleted && r.IsLocalWorkspace);
-        if (guestRoom is null)
-        {
-            return null;
-        }
-
-        var userId = _session.Current.UserId;
-        var userName = _session.Current.DisplayName;
-        var userEmail = _session.Current.Email;
-        var now = DateTime.UtcNow.Ticks;
-
-        var salt = RoomSecurityService.GenerateSaltBase64();
-        var hash = RoomSecurityService.HashPasswordPbkdf2(roomPassword, salt);
-        var secret = await _secretStore.GetAsync(LedgerWorkspaceService.SecretKeyForRoom(guestRoom.Id))
-                     ?? RoomSecurityService.GenerateSigningSecretHex();
-        await _secretStore.SetAsync(LedgerWorkspaceService.SecretKeyForRoom(guestRoom.Id), secret);
-
-        guestRoom.OwnerUserId = userId;
-        guestRoom.OwnerName = userName;
-        guestRoom.PasswordSalt = salt;
-        guestRoom.PasswordHash = hash;
-        guestRoom.IsLocalWorkspace = false;
-        guestRoom.UpdatedAt = now;
-        guestRoom.SyncState = SyncState.Pending;
-
-        var createResult = await _cloudApi.CreateRoomAsync(guestRoom, secret);
-        if (!createResult.Success)
-        {
-            throw new DomainRuleException(createResult.ErrorMessage ?? "Failed to create cloud room during migration.");
-        }
-
-        await _store.UpsertRoomAsync(guestRoom);
-        await _store.UpsertMemberAsync(new RoomMember
-        {
-            RoomId = guestRoom.Id,
-            UserId = userId,
-            UserName = userName,
-            UserEmail = userEmail,
-            Role = RoomRole.Owner,
-            Status = MemberStatus.Active,
-            DeviceInfo = _deviceInfo.GetDeviceSummary(),
-            JoinedAt = now,
-            CreatedAt = now,
-            UpdatedAt = now,
-            SyncState = SyncState.Synced
-        });
-
-        var outboxItems = new List<SyncOutboxItem>();
-
-        foreach (var s in await _store.GetSectionsAsync(guestRoom.Id))
-        {
-            s.RoomId = guestRoom.Id;
-            s.SyncState = SyncState.Pending;
-            s.UpdatedAt = now;
-            await _store.UpsertSectionAsync(s);
-            outboxItems.Add(MakeOutbox(guestRoom.Id, "Section", s.Id, SyncOperation.Upsert, s));
-        }
-
-        foreach (var p in await _store.GetPaymentsByRoomAsync(guestRoom.Id))
-        {
-            p.RoomId = guestRoom.Id;
-            p.ActorUserId = userId;
-            p.ActorName = userName;
-            p.ActorRole = RoomRole.Owner;
-            p.SyncState = SyncState.Pending;
-            p.UpdatedAt = now;
-            await _store.UpsertPaymentAsync(p);
-            outboxItems.Add(MakeOutbox(guestRoom.Id, "Payment", p.Id, SyncOperation.Upsert, p));
-        }
-
-        foreach (var e in await _store.GetExpensesByRoomAsync(guestRoom.Id))
-        {
-            e.RoomId = guestRoom.Id;
-            e.ActorUserId = userId;
-            e.ActorName = userName;
-            e.ActorRole = RoomRole.Owner;
-            e.SyncState = SyncState.Pending;
-            e.UpdatedAt = now;
-            await _store.UpsertExpenseAsync(e);
-            outboxItems.Add(MakeOutbox(guestRoom.Id, "Expense", e.Id, SyncOperation.Upsert, e));
-        }
-
-        foreach (var r in await _store.GetRosterByRoomAsync(guestRoom.Id))
-        {
-            r.RoomId = guestRoom.Id;
-            r.SyncState = SyncState.Pending;
-            r.UpdatedAt = now;
-            await _store.UpsertRosterStudentAsync(r);
-            outboxItems.Add(MakeOutbox(guestRoom.Id, "RosterStudent", r.Id, SyncOperation.Upsert, r));
-        }
-
-        foreach (var t in await _store.GetTurnoversByRoomAsync(guestRoom.Id))
-        {
-            t.RoomId = guestRoom.Id;
-            t.OwnerId = userId;
-            t.OwnerName = userName;
-            t.SyncState = SyncState.Pending;
-            t.UpdatedAt = now;
-            await _store.UpsertTurnoverAsync(t);
-            outboxItems.Add(MakeOutbox(guestRoom.Id, "CashTurnover", t.Id, SyncOperation.Upsert, t));
-        }
-
-        foreach (var a in await _store.GetAuditLogsAsync(guestRoom.Id))
-        {
-            outboxItems.Add(MakeOutbox(guestRoom.Id, "AuditLog", a.Id, SyncOperation.AppendAudit, a));
-        }
-
-        foreach (var item in outboxItems)
-        {
-            await _store.EnqueueOutboxAsync(item);
-        }
-
-        await _session.SetActiveRoomIdAsync(guestRoom.Id);
-        return guestRoom;
-    }
-
-    private static SyncOutboxItem MakeOutbox<T>(string roomId, string entityType, string entityId, SyncOperation op, T payload) =>
-        new()
-        {
-            RoomId = roomId,
-            EntityType = entityType,
-            EntityId = entityId,
-            Operation = op,
-            PayloadJson = JsonSerializer.Serialize(payload),
-            CreatedAt = DateTime.UtcNow.Ticks,
-            NextAttemptAt = DateTime.UtcNow.Ticks
-        };
 }

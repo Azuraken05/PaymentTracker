@@ -1,0 +1,39 @@
+@if (Entry is not null)
+{
+    var diffs = ChangeLogService.ComputeDiffs(Entry.BeforeJson, Entry.AfterJson);
+    <div class="pt-card pt-stack">
+        <div class="pt-between">
+            <div class="pt-row">
+                <OperationBadge Operation="@Entry.Operation" />
+                <strong>@Entry.EntityType</strong>
+                <span class="mono small muted">@Entry.EntityId</span>
+            </div>
+            <span class="mono small muted">@(new DateTime(Entry.CreatedAt, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"))</span>
+        </div>
+        <div>@Entry.Summary</div>
+        <div class="small muted">Actor: @Entry.ActorName (@Entry.ActorRole) · Hash: <span class="mono">@Entry.RowHash[..Math.Min(16, Entry.RowHash.Length)]...</span></div>
+
+        @if (diffs.Count > 0)
+        {
+            <div class="pt-table-wrap">
+                <table class="pt-table">
+                    <thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+                    <tbody>
+                        @foreach (var d in diffs)
+                        {
+                            <tr>
+                                <td class="mono small">@d.FieldName</td>
+                                <td class="mono small muted">@d.BeforeValue</td>
+                                <td class="mono small" style="color:var(--accent);font-weight:700;">@d.AfterValue</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public ChangeLogEntry? Entry { get; set; }
+}

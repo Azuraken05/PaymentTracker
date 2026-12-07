@@ -1,0 +1,31 @@
+<div class="pt-card pt-stack">
+    <div class="pt-between">
+        <strong>@Title</strong>
+        <div class="pt-row small">
+            <span class="pt-pill ok">Cash In</span>
+            <span class="pt-pill warn">Cash Out</span>
+        </div>
+    </div>
+    @{
+        var maxVal = Math.Max(1m, Points.Select(p => Math.Max(p.CashIn, p.CashOut)).DefaultIfEmpty(1m).Max());
+    }
+    <div class="pt-chart-bars">
+        @foreach (var pt in Points)
+        {
+            var inPct = (int)Math.Round((double)(pt.CashIn / maxVal) * 100d);
+            var outPct = (int)Math.Round((double)(pt.CashOut / maxVal) * 100d);
+            <div class="pt-chart-col" title="@($"{pt.DayLabel}: In {CurrencyFormatter.FormatPhp(pt.CashIn)} | Out {CurrencyFormatter.FormatPhp(pt.CashOut)}")">
+                <div class="pt-bar-pair">
+                    <div class="pt-bar-in" style="height:@($"{Math.Max(3, inPct)}%")"></div>
+                    <div class="pt-bar-out" style="height:@($"{Math.Max(3, outPct)}%")"></div>
+                </div>
+                <span class="small muted">@pt.DayLabel</span>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Title { get; set; } = "7-Day Cash Flow (In vs Out)";
+    [Parameter] public IReadOnlyList<DailyCashPoint> Points { get; set; } = [];
+}

@@ -5,50 +5,90 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isAdmin() {
+    function isPlatformAdmin() {
       return isSignedIn()
         && exists(/databases/$(database)/documents/admins/$(request.auth.token.email));
+    }
+
+    function isOrgCoAdmin(orgId) {
+      return isSignedIn()
+        && orgId is string
+        && exists(/databases/$(database)/documents/orgMembers/$(orgId + '_' + request.auth.token.email))
+        && get(/databases/$(database)/documents/orgMembers/$(orgId + '_' + request.auth.token.email)).data.role == 'CoAdmin'
+        && get(/databases/$(database)/documents/orgMembers/$(orgId + '_' + request.auth.token.email)).data.isDeleted != true;
     }
 
     match /meta/admin_bootstrapped {
       allow read: if isSignedIn();
       allow create: if isSignedIn()
         && !exists(/databases/$(database)/documents/meta/admin_bootstrapped);
-      allow update, delete: if isAdmin();
+      allow update, delete: if isPlatformAdmin();
     }
 
     match /admins/{email} {
-      allow read: if isSignedIn() && (request.auth.token.email == email || isAdmin());
+      allow read: if isSignedIn() && (request.auth.token.email == email || isPlatformAdmin());
       allow create: if isSignedIn() && (
-        isAdmin() ||
+        isPlatformAdmin() ||
         (!exists(/databases/$(database)/documents/meta/admin_bootstrapped) && request.auth.token.email == email)
       );
-      allow update, delete: if isAdmin();
+      allow update, delete: if isPlatformAdmin();
     }
 
     match /users/{uid} {
-      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
+      allow read: if isPlatformAdmin() || (isSignedIn() && request.auth.uid == uid);
       allow create: if isSignedIn() && request.auth.uid == uid
         && !request.resource.data.keys().hasAny(['isAdmin', 'isSuspended']);
-      allow update: if isAdmin() || (
+      allow update: if isPlatformAdmin() || (
         isSignedIn() && request.auth.uid == uid
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin', 'isSuspended'])
       );
-      allow delete: if isAdmin();
+      allow delete: if isPlatformAdmin();
     }
 
     match /orgLicenses/{id} {
       allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow write: if isPlatformAdmin();
     }
 
     match /entitlements/{id} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow read: if isPlatformAdmin() || (isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.userEmail == request.auth.token.email
+      ));
+      allow write: if isPlatformAdmin();
     }
 
     match /rooms/{id} {
-      allow read, write: if isAdmin();
+      allow read, write: if isPlatformAdmin();
+    }
+
+    match /orgs/{orgId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isPlatformAdmin();
+      allow update: if isPlatformAdmin() || isOrgCoAdmin(orgId);
+    }
+
+    match /orgMembers/{id} {
+      allow read: if isPlatformAdmin()
+        || (isSignedIn() && resource.data.userEmail == request.auth.token.email)
+        || (isSignedIn() && isOrgCoAdmin(resource.data.orgId));
+      allow create: if isPlatformAdmin()
+        || (isOrgCoAdmin(request.resource.data.orgId) && request.resource.data.role != 'CoAdmin')
+        || (isSignedIn() && request.resource.data.role == 'Pending' && request.resource.data.userId == request.auth.uid);
+      allow update: if isPlatformAdmin()
+        || (isOrgCoAdmin(resource.data.orgId)
+            && resource.data.role != 'CoAdmin'
+            && request.resource.data.role != 'CoAdmin');
+      allow delete: if isPlatformAdmin()
+        || (isOrgCoAdmin(resource.data.orgId) && resource.data.role != 'CoAdmin');
+    }
+
+    match /changeLogs/{id} {
+      allow read: if isPlatformAdmin()
+        || (isSignedIn() && resource.data.orgId != null && isOrgCoAdmin(resource.data.orgId))
+        || (isSignedIn() && resource.data.ActorUserId == request.auth.uid);
+      allow create: if isSignedIn();
+      allow update, delete: if false;
     }
   }
 }

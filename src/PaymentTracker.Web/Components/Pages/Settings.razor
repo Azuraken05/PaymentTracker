@@ -1,0 +1,28 @@
+@page "/settings"
+@inject LedgerWorkspaceService Workspace
+@inject JsonBackupService Backup
+@inject IJSRuntime JS
+
+<div class="pt-form-wrap pt-stack">
+    <h1 style="margin:0;">Settings, Themes &amp; Backups</h1>
+    <div class="pt-card pt-stack">
+        <strong>Appearance</strong>
+        <button class="pt-btn pt-btn-secondary" @onclick="ToggleDarkAsync">Toggle Light / Dark Theme</button>
+    </div>
+    <div class="pt-card pt-stack">
+        <strong>Portable JSON Backup v4</strong>
+        <button class="pt-btn pt-btn-accent" @onclick="ExportBackupAsync">Export Room JSON Backup</button>
+    </div>
+</div>
+
+@code {
+    private Room? room;
+    protected override async Task OnInitializedAsync() => room = await Workspace.EnsureDefaultPersonalRoomAsync();
+    private async Task ToggleDarkAsync() => await JS.InvokeVoidAsync("ptWeb.toggleTheme");
+    private async Task ExportBackupAsync()
+    {
+        if (room is null) return;
+        var json = await Backup.ExportRoomJsonAsync(room.Id);
+        await JS.InvokeVoidAsync("ptWeb.downloadText", $"PaymentTracker_Backup_{DateTime.Now:yyyyMMdd}.json", json);
+    }
+}

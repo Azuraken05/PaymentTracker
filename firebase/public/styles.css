@@ -444,3 +444,79 @@ tr.clickable:hover { background: var(--surface); cursor: pointer; }
   .main-area { padding: 16px; }
   .grid-2, .financial-grid { grid-template-columns: 1fr; }
 }
+
+/* Revision 2 Responsive & Feature Extensions */
+.sync-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--outline);
+  background: var(--surface);
+  color: var(--on-surface-muted);
+}
+.sync-chip.online { background: rgba(4, 120, 87, 0.1); color: var(--accent); border-color: rgba(4, 120, 87, 0.25); }
+.sync-chip.offline { background: rgba(180, 83, 9, 0.12); color: #b45309; border-color: rgba(180, 83, 9, 0.3); }
+
+.bar-chart { display: flex; flex-direction: column; gap: 10px; }
+.bar-row { display: grid; grid-template-columns: 120px 1fr 96px; align-items: center; gap: 10px; font-size: 12px; }
+.bar-track { height: 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--outline); overflow: hidden; }
+.bar-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width .25s ease; }
+.bar-fill.out { background: #dc2626; }
+
+.op-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.op-create { background: rgba(21, 128, 61, 0.14); color: #15803d; }
+.op-update { background: rgba(180, 83, 9, 0.14); color: #b45309; }
+.op-delete { background: rgba(185, 28, 28, 0.14); color: #b91c1c; }
+.op-read { background: rgba(3, 105, 161, 0.14); color: #0369a1; }
+
+.diff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  font-size: 12px;
+}
+.item-builder-row {
+  display: grid;
+  grid-template-columns: 1.1fr 1.2fr 64px 90px auto;
+  gap: 8px;
+  align-items: end;
+}
+.bulk-player-card {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--outline);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 600px) {
+  .item-builder-row { grid-template-columns: 1fr 1fr; }
+  .bar-row { grid-template-columns: 88px 1fr 78px; }
+  .nav-list { overflow-x: auto; justify-content: flex-start; gap: 2px; }
+  .nav-item { flex-shrink: 0; padding: 6px 8px; font-size: 10px; }
+}
+@media (min-width: 600px) and (max-width: 839px) {
+  .folders-grid { grid-template-columns: repeat(2, 1fr); }
+}
+@media (min-width: 1240px) {
+  .main-area { max-width: 1340px; padding: 28px 36px 52px; }
+}

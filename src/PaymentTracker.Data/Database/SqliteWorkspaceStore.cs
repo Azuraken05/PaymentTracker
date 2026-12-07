@@ -324,6 +324,216 @@ public sealed class SqliteWorkspaceStore : ILocalWorkspaceStore, IDisposable
         await db.InsertOrReplaceAsync(EntitlementRow.FromDomain(entitlement));
     }
 
+    public async Task<IReadOnlyList<Org>> GetOrgsAsync()
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<OrgRow>().Where(o => !o.IsDeleted).ToListAsync();
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<Org?> GetOrgAsync(string orgId)
+    {
+        var db = await GetDbAsync();
+        var row = await db.FindAsync<OrgRow>(orgId);
+        return row is null || row.IsDeleted ? null : row.ToDomain();
+    }
+
+    public async Task UpsertOrgAsync(Org org)
+    {
+        var db = await GetDbAsync();
+        await db.InsertOrReplaceAsync(OrgRow.FromDomain(org));
+    }
+
+    public async Task<IReadOnlyList<OrgMember>> GetOrgMembersAsync(string orgId)
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<OrgMemberRow>().Where(m => m.OrgId == orgId && !m.IsDeleted).ToListAsync();
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task UpsertOrgMemberAsync(OrgMember member)
+    {
+        var db = await GetDbAsync();
+        await db.InsertOrReplaceAsync(OrgMemberRow.FromDomain(member));
+    }
+
+    public async Task<IdentityFormatPolicy?> GetIdentityPolicyAsync(string? orgId, string? roomId)
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<IdentityFormatPolicyRow>().Where(p => !p.IsDeleted).ToListAsync();
+        var roomPolicy = !string.IsNullOrWhiteSpace(roomId) ? rows.FirstOrDefault(r => r.RoomId == roomId) : null;
+        if (roomPolicy is not null) return roomPolicy.ToDomain();
+        var orgPolicy = !string.IsNullOrWhiteSpace(orgId) ? rows.FirstOrDefault(r => r.OrgId == orgId && string.IsNullOrEmpty(r.RoomId)) : null;
+        return orgPolicy?.ToDomain();
+    }
+
+    public async Task UpsertIdentityPolicyAsync(IdentityFormatPolicy policy)
+    {
+        var db = await GetDbAsync();
+        await db.InsertOrReplaceAsync(IdentityFormatPolicyRow.FromDomain(policy));
+    }
+
+    public async Task<IReadOnlyList<Category>> GetCategoriesAsync(string? orgId, string? roomId)
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<CategoryRow>().Where(c => !c.IsDeleted && c.IsActive).OrderBy(c => c.SortOrder).ToListAsync();
+        if (!string.IsNullOrWhiteSpace(roomId))
+        {
+            var roomCats = rows.Where(c => c.RoomId == roomId).Select(c => c.ToDomain()).ToList();
+            if (roomCats.Count > 0) return roomCats;
+        }
+        if (!string.IsNullOrWhiteSpace(orgId))
+        {
+            return rows.Where(c => c.OrgId == orgId).Select(c => c.ToDomain()).ToList();
+        }
+        return rows.Select(c => c.ToDomain()).ToList();
+    }
+
+    public async Task UpsertCategoryAsync(Category category)
+    {
+        var db = await GetDbAsync();
+        await db.InsertOrReplaceAsync(CategoryRow.FromDomain(category));
+    }
+
+    public async Task<IReadOnlyList<CatalogItem>> GetCatalogItemsAsync(string categoryId)
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<CatalogItemRow>().Where(i => i.CategoryId == categoryId && !i.IsDeleted && i.IsActive).OrderBy(i => i.SortOrder).ToListAsync();
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<IReadOnlyList<CatalogItem>> GetAllCatalogItemsAsync()
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<CatalogItemRow>().Where(i => !i.IsDeleted && i.IsActive).OrderBy(i => i.SortOrder).ToListAsync();
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task UpsertCatalogItemAsync(CatalogItem item)
+    {
+        var db = await GetDbAsync();
+        await db.InsertOrReplaceAsync(CatalogItemRow.FromDomain(item));
+    }
+
+    public async Task<IReadOnlyList<PaymentItem>> GetPaymentItemsAsync(string paymentId)
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<PaymentItemRow>().Where(i => i.PaymentId == paymentId && !i.IsDeleted).ToListAsync();
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<IReadOnlyList<PaymentItem>> GetPaymentItemsByRoomAsync(string roomId)
+    {
+        var db = await GetDbAsync();
+        var pays = await db.Table<PaymentRow>().Where(p => p.RoomId == roomId && !p.IsDeleted).ToListAsync();
+        var payIds = pays.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        var all = await db.Table<PaymentItemRow>().Where(i => !i.IsDeleted).ToListAsync();
+        return all.Where(i => payIds.Contains(i.PaymentId)).Select(i => i.ToDomain()).ToList();
+    }
+
+    public async Task UpsertPaymentItemsAsync(string paymentId, IEnumerable<PaymentItem> items)
+    {
+        var db = await GetDbAsync();
+        await db.RunInTransactionAsync(conn =>
+        {
+            conn.Execute("DELETE FROM \"PaymentItems\" WHERE \"PaymentId\" = ?", paymentId);
+            foreach (var item in items)
+            {
+                item.PaymentId = paymentId;
+                conn.InsertOrReplace(PaymentItemRow.FromDomain(item));
+            }
+        });
+    }
+
+    public async Task<IReadOnlyList<PaymentBatch>> GetPaymentBatchesByRoomAsync(string roomId)
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<PaymentBatchRow>().Where(b => b.RoomId == roomId && !b.IsDeleted).OrderByDescending(b => b.CreatedAt).ToListAsync();
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<PaymentBatch?> GetPaymentBatchAsync(string batchId)
+    {
+        var db = await GetDbAsync();
+        var row = await db.FindAsync<PaymentBatchRow>(batchId);
+        return row is null || row.IsDeleted ? null : row.ToDomain();
+    }
+
+    public async Task UpsertPaymentBatchAsync(PaymentBatch batch)
+    {
+        var db = await GetDbAsync();
+        await db.InsertOrReplaceAsync(PaymentBatchRow.FromDomain(batch));
+    }
+
+    public async Task<IReadOnlyList<Disbursement>> GetDisbursementsByRoomAsync(string roomId)
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<DisbursementRow>().Where(d => d.RoomId == roomId && !d.IsDeleted).OrderByDescending(d => d.CreatedAt).ToListAsync();
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<IReadOnlyList<Disbursement>> GetDisbursementsBySectionAsync(string sectionId)
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<DisbursementRow>().Where(d => d.SectionId == sectionId && !d.IsDeleted).OrderByDescending(d => d.CreatedAt).ToListAsync();
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<Disbursement?> GetDisbursementByIdAsync(string disbursementId)
+    {
+        var db = await GetDbAsync();
+        var row = await db.FindAsync<DisbursementRow>(disbursementId);
+        return row is null || row.IsDeleted ? null : row.ToDomain();
+    }
+
+    public async Task UpsertDisbursementAsync(Disbursement disbursement)
+    {
+        var db = await GetDbAsync();
+        await db.InsertOrReplaceAsync(DisbursementRow.FromDomain(disbursement));
+    }
+
+    public async Task<IReadOnlyList<ChangeLogEntry>> GetChangeLogsAsync(string? roomId = null, string? orgId = null)
+    {
+        var db = await GetDbAsync();
+        var query = db.Table<ChangeLogRow>();
+        if (!string.IsNullOrWhiteSpace(roomId))
+        {
+            query = query.Where(c => c.RoomId == roomId);
+        }
+        else if (!string.IsNullOrWhiteSpace(orgId))
+        {
+            query = query.Where(c => c.OrgId == orgId);
+        }
+        var rows = await query.OrderByDescending(c => c.CreatedAt).ToListAsync();
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<string?> GetLatestChangeLogHashAsync()
+    {
+        var db = await GetDbAsync();
+        var last = await db.Table<ChangeLogRow>().OrderByDescending(c => c.CreatedAt).FirstOrDefaultAsync();
+        return last?.RowHash;
+    }
+
+    public async Task AppendChangeLogAsync(ChangeLogEntry entry)
+    {
+        var db = await GetDbAsync();
+        await db.InsertOrReplaceAsync(ChangeLogRow.FromDomain(entry));
+    }
+
+    public async Task<IReadOnlyList<ReconciliationPeriod>> GetReconciliationsByRoomAsync(string roomId)
+    {
+        var db = await GetDbAsync();
+        var rows = await db.Table<ReconciliationPeriodRow>().Where(r => r.RoomId == roomId && !r.IsDeleted).OrderByDescending(r => r.PeriodEndTicks).ToListAsync();
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task UpsertReconciliationAsync(ReconciliationPeriod period)
+    {
+        var db = await GetDbAsync();
+        await db.InsertOrReplaceAsync(ReconciliationPeriodRow.FromDomain(period));
+    }
+
     public void Dispose()
     {
         _conn?.CloseAsync().GetAwaiter().GetResult();

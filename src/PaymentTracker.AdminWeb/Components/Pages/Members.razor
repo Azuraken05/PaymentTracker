@@ -1,0 +1,254 @@
+@page "/admin/org/members"
+@inject ILocalWorkspaceStore Store
+@inject ICloudApi CloudApi
+@inject ISessionService Session
+@inject AdminOrgCoordinator OrgCoord
+
+@if (org is null || !AdminUserGuardRails.CanAccessOrg(Session.Current.IsPlatformAdmin, Session.Current.IsCoAdmin, Session.Current.ActiveOrgId, org.Id))
+{
+    <NotAuthorizedPanel Message="403 Forbidden: Scoped to authorized organization members only." />
+}
+else
+{
+    <div class="pt-stack">
+        <div class="pt-between">
+            <div>
+                <h1 style="margin:0;">Admit List &amp; Org Users</h1>
+                <div class="small muted">Manage members strictly within <strong>@org.Name</strong> (@members.Count(m => m.Role != OrgRole.Banned) / @org.Seats seats)</div>
+            </div>
+            <button type="button" class="pt-btn pt-btn-accent" @onclick="ApproveAllPendingAsync">Approve All Pending</button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(feedback))
+        {
+            <div class="pt-alert @(feedbackErr ? "err" : "ok")">@feedback</div>
+        }
+
+        <div class="pt-card pt-stack">
+            <div class="pt-row">
+                <input class="pt-input" style="max-width:220px;" @bind="addName" placeholder="Full Name" />
+                <input class="pt-input" style="max-width:240px;" @bind="addEmail" placeholder="Email" />
+                <button type="button" class="pt-btn pt-btn-primary" @onclick="AddPendingAsync">Add to Admit Queue</button>
+            </div>
+
+            <div class="pt-table-wrap">
+                <table class="pt-table">
+                    <thead><tr><th>Name</th><th>Email</th><th>Role / Status</th><th>Actions</th></tr></thead>
+                    <tbody>
+                        @foreach (var m in members)
+                        {
+                            <tr>
+                                <td><strong>@m.UserName</strong></td>
+                                <td class="mono small">@m.UserEmail</td>
+                                <td>
+                                    <span class="pt-pill @(m.Role == OrgRole.Banned ? "bad" : (m.Role == OrgRole.Pending ? "warn" : "ok"))">
+                                        @m.Role
+                                    </span>
+                                </td>
+                                <td class="pt-row">
+                                    @if (m.Role == OrgRole.Pending)
+                                    {
+                                        <button type="button" class="pt-btn pt-btn-accent pt-btn-sm" @onclick="() => QuickAdmitAsync(m)">Admit</button>
+                                    }
+                                    <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="() => OpenEdit(m)">Edit</button>
+                                    <button type="button" class="pt-btn pt-btn-danger pt-btn-sm" @onclick="() => OpenRemove(m)">Remove</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    @if (editTarget is not null)
+    {
+        <div class="pt-modal-backdrop">
+            <div class="pt-modal-card pt-stack">
+                <h3 style="margin:0;">Edit Org User</h3>
+                <div class="pt-field">
+                    <label class="pt-field-label">Display Name</label>
+                    <input class="pt-input" @bind="editName" />
+                </div>
+                <div class="pt-field">
+                    <label class="pt-field-label">Email</label>
+                    <input class="pt-input" @bind="editEmail" />
+                </div>
+                <div class="pt-field">
+                    <label class="pt-field-label">Organization Role</label>
+                    <select class="pt-select" @bind="editRole">
+                        <option value="@OrgRole.OfficerApproved">OfficerApproved</option>
+                        <option value="@OrgRole.Pending">Pending</option>
+                        <option value="@OrgRole.Banned">Banned (Suspended)</option>
+                        @if (Session.Current.IsPlatformAdmin)
+                        {
+                            <option value="@OrgRole.CoAdmin">CoAdmin (Platform Admin Only)</option>
+                        }
+                    </select>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(modalErr))
+                {
+                    <div class="pt-alert err">@modalErr</div>
+                }
+                <div class="pt-row" style="justify-content:flex-end;">
+                    <button type="button" class="pt-btn pt-btn-secondary" @onclick="() => editTarget = null">Cancel</button>
+                    <button type="button" class="pt-btn pt-btn-primary" @onclick="SaveEditAsync">Save Changes</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (removeTarget is not null)
+    {
+        <div class="pt-modal-backdrop">
+            <div class="pt-modal-card pt-stack">
+                <h3 style="margin:0;color:var(--danger);">Remove User from @org.Name</h3>
+                <p style="margin:0;">
+                    You are removing <strong>@removeTarget.UserName</strong> (<span class="mono">@removeTarget.UserEmail</span>) from this organization's membership, freeing 1 seat.
+                    This removes their org membership and revokes their org access (cannot be undone; their global account stays intact).
+                </p>
+                <div class="pt-field">
+                    <label class="pt-field-label">Type <strong>@removeTarget.UserEmail</strong> to confirm:</label>
+                    <input class="pt-input mono" @bind="removeConfirmEmail" @bind:event="oninput" placeholder="@removeTarget.UserEmail" />
+                </div>
+                <div class="pt-field">
+                    <label class="pt-field-label">Reason (optional)</label>
+                    <input class="pt-input" @bind="removeReason" placeholder="e.g., Graduated / stepped down" />
+                </div>
+                @if (!string.IsNullOrWhiteSpace(modalErr))
+                {
+                    <div class="pt-alert err">@modalErr</div>
+                }
+                <div class="pt-between" style="margin-top:8px;">
+                    <div class="pt-row">
+                        <button type="button" class="pt-btn pt-btn-primary" autofocus @onclick="() => removeTarget = null">Cancel</button>
+                        <button type="button" class="pt-btn pt-btn-secondary" @onclick="SuspendInOrgAsync">Suspend (Ban) Instead</button>
+                    </div>
+                    <button type="button" class="pt-btn pt-btn-danger"
+                            disabled="@(!string.Equals(removeConfirmEmail.Trim(), removeTarget.UserEmail, StringComparison.OrdinalIgnoreCase))"
+                            @onclick="ConfirmRemoveAsync">
+                        Delete permanently
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private Org? org;
+    private List<OrgMember> members = [];
+    private string addName = string.Empty;
+    private string addEmail = string.Empty;
+    private string feedback = string.Empty;
+    private bool feedbackErr;
+    private string modalErr = string.Empty;
+
+    private OrgMember? editTarget;
+    private string editName = string.Empty;
+    private string editEmail = string.Empty;
+    private OrgRole editRole;
+
+    private OrgMember? removeTarget;
+    private string removeConfirmEmail = string.Empty;
+    private string removeReason = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        org = await OrgCoord.GetTargetOrgAsync();
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (org is null) return;
+        members = (await Store.GetOrgMembersAsync(org.Id)).ToList();
+    }
+
+    private async Task AddPendingAsync()
+    {
+        if (org is null || string.IsNullOrWhiteSpace(addName) || string.IsNullOrWhiteSpace(addEmail)) return;
+        var m = new OrgMember
+        {
+            OrgId = org.Id,
+            UserId = Guid.NewGuid().ToString("D"),
+            UserName = addName.Trim(),
+            UserEmail = addEmail.Trim().ToLowerInvariant(),
+            Role = OrgRole.Pending
+        };
+        await Store.UpsertOrgMemberAsync(m);
+        await OrgCoord.LogChangeAsync(org.Id, "OrgMember", m.UserId, ChangeOperation.Create, null, new { m.UserName, m.UserEmail, m.Role }, $"Added {m.UserEmail} to admit queue");
+        addName = string.Empty;
+        addEmail = string.Empty;
+        await ReloadAsync();
+    }
+
+    private async Task QuickAdmitAsync(OrgMember m)
+    {
+        if (org is null) return;
+        var (ok, err) = await OrgCoord.EditOrgMemberAsync(org.Id, m, m.UserName, m.UserEmail, OrgRole.OfficerApproved);
+        feedbackErr = !ok;
+        feedback = ok ? $"Admitted {m.UserEmail}." : (err ?? "Failed.");
+        await ReloadAsync();
+    }
+
+    private void OpenEdit(OrgMember m)
+    {
+        editTarget = m;
+        editName = m.UserName;
+        editEmail = m.UserEmail;
+        editRole = m.Role;
+        modalErr = string.Empty;
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (org is null || editTarget is null) return;
+        var (ok, err) = await OrgCoord.EditOrgMemberAsync(org.Id, editTarget, editName, editEmail, editRole);
+        if (!ok) { modalErr = err ?? "Failed."; return; }
+        feedbackErr = false;
+        feedback = $"Updated {editEmail}.";
+        editTarget = null;
+        await ReloadAsync();
+    }
+
+    private void OpenRemove(OrgMember m)
+    {
+        removeTarget = m;
+        removeConfirmEmail = string.Empty;
+        removeReason = string.Empty;
+        modalErr = string.Empty;
+    }
+
+    private async Task SuspendInOrgAsync()
+    {
+        if (org is null || removeTarget is null) return;
+        var (ok, err) = await OrgCoord.EditOrgMemberAsync(org.Id, removeTarget, removeTarget.UserName, removeTarget.UserEmail, OrgRole.Banned);
+        if (!ok) { modalErr = err ?? "Failed."; return; }
+        feedbackErr = false;
+        feedback = $"Suspended {removeTarget.UserEmail} inside {org.Name}.";
+        removeTarget = null;
+        await ReloadAsync();
+    }
+
+    private async Task ConfirmRemoveAsync()
+    {
+        if (org is null || removeTarget is null) return;
+        var (ok, err) = await OrgCoord.RemoveOrgMemberAsync(org.Id, removeTarget, removeReason);
+        if (!ok) { modalErr = err ?? "Cannot remove user."; return; }
+        feedbackErr = false;
+        feedback = $"Removed {removeTarget.UserEmail} from {org.Name}.";
+        removeTarget = null;
+        await ReloadAsync();
+    }
+
+    private async Task ApproveAllPendingAsync()
+    {
+        if (org is null) return;
+        foreach (var m in members.Where(x => x.Role == OrgRole.Pending).ToList())
+        {
+            await OrgCoord.EditOrgMemberAsync(org.Id, m, m.UserName, m.UserEmail, OrgRole.OfficerApproved);
+        }
+        await ReloadAsync();
+    }
+}

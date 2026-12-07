@@ -4,6 +4,9 @@
     <Project Path="src/PaymentTracker.Core/PaymentTracker.Core.csproj" />
     <Project Path="src/PaymentTracker.Data/PaymentTracker.Data.csproj" />
     <Project Path="src/PaymentTracker.Server/PaymentTracker.Server.csproj" />
+    <Project Path="src/PaymentTracker.Shared.UI/PaymentTracker.Shared.UI.csproj" />
+    <Project Path="src/PaymentTracker.Web/PaymentTracker.Web.csproj" />
+    <Project Path="src/PaymentTracker.AdminWeb/PaymentTracker.AdminWeb.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PaymentTracker.Core.Tests/PaymentTracker.Core.Tests.csproj" />

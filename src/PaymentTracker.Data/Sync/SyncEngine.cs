@@ -51,7 +51,8 @@ public sealed class SyncEngine
 
     public async Task SynchronizeAsync(bool isOnline, CancellationToken ct = default)
     {
-        if (_session.Current.Mode != AccountMode.Cloud || !_session.Current.IsAuthenticated)
+        _session.SetConnectivity(isOnline ? ConnectivityState.Online : ConnectivityState.Offline);
+        if (!_session.Current.IsAuthenticated || string.IsNullOrWhiteSpace(_session.Current.UserId))
         {
             UpdateStatus(new SyncStatusSnapshot(false, 0, Status.LastSyncedAt, null));
             return;
@@ -251,6 +252,29 @@ public sealed class SyncEngine
         {
             log.SyncState = SyncState.Synced;
             await _store.AppendAuditLogAsync(log);
+        }
+
+        // Disbursements: LWW, void ALWAYS wins
+        if (pull.Disbursements is not null)
+        {
+            foreach (var d in pull.Disbursements)
+            {
+                var local = await _store.GetDisbursementByIdAsync(d.Id);
+                if (local is null || d.IsVoided || (!local.IsVoided && d.UpdatedAt >= local.UpdatedAt))
+                {
+                    d.SyncState = SyncState.Synced;
+                    await _store.UpsertDisbursementAsync(d);
+                }
+            }
+        }
+
+        // ChangeLogs are append-only
+        if (pull.ChangeLogs is not null)
+        {
+            foreach (var cl in pull.ChangeLogs)
+            {
+                await _store.AppendChangeLogAsync(cl);
+            }
         }
     }
 

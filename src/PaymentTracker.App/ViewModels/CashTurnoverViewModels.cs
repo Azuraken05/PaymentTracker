@@ -99,18 +99,17 @@ public partial class CashCountViewModel : BaseViewModel
         _room = await _store.GetRoomAsync(roomId);
         if (_room is null) return;
 
-        IsGuestMode = _session.Current.Mode == AccountMode.Guest || _room.IsLocalWorkspace;
+        IsGuestMode = false;
         var role = await _workspace.GetCurrentUserRoleAsync(_room);
-        IsOwnerInCloud = !IsGuestMode && role == RoomRole.Owner;
-        PrimaryActionLabel = IsGuestMode ? "Close the Day (Save Snapshot)" : "Turn Over to Owner";
+        IsOwnerInCloud = role == RoomRole.Owner;
+        PrimaryActionLabel = IsOwnerInCloud ? "Close the Day (Save Snapshot)" : "Turn Over to Owner";
 
         var payments = await _store.GetPaymentsByRoomAsync(roomId);
         var expenses = await _store.GetExpensesByRoomAsync(roomId);
+        var disbursements = await _store.GetDisbursementsByRoomAsync(roomId);
         var turnovers = await _store.GetTurnoversByRoomAsync(roomId);
 
-        _expectedAmount = IsGuestMode
-            ? CashTurnoverService.CalculateRoomCashOnHand(roomId, payments, expenses)
-            : CashTurnoverService.CalculateCollectorCashOnHand(roomId, _session.Current.UserId, payments, expenses, turnovers);
+        _expectedAmount = CashTurnoverService.CalculateCollectorCashOnHand(roomId, _session.Current.UserId, payments, expenses, turnovers, disbursements);
 
         ExpectedText = CurrencyFormatter.FormatPhp(_expectedAmount);
         RecalculateTotals();

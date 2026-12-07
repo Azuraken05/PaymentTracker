@@ -1,0 +1,45 @@
+@page "/admin/org/tracker"
+@inject ILocalWorkspaceStore Store
+@inject ISessionService Session
+@inject AdminOrgCoordinator OrgCoord
+
+@if (org is null || !AdminUserGuardRails.CanAccessOrg(Session.Current.IsPlatformAdmin, Session.Current.IsCoAdmin, Session.Current.ActiveOrgId, org.Id))
+{
+    <NotAuthorizedPanel Message="403 Forbidden: Org Change History is scoped to authorized organization admins." />
+}
+else
+{
+<div class="pt-stack">
+    <div class="pt-between">
+        <h1 style="margin:0;">Org-Wide CRUD Tracker</h1>
+        <button class="pt-btn pt-btn-secondary" @onclick="VerifyChain">Verify Chain</button>
+    </div>
+    <div class="pt-pill @(chain.IsValid ? "ok" : "bad")">@chain.Message</div>
+    <div class="pt-stack">
+        @foreach (var e in entries)
+        {
+            <ChangeDiffViewer Entry="@e" />
+        }
+        @if (entries.Count == 0)
+        {
+            <div class="pt-card muted">No CRUD events logged yet across organization rooms.</div>
+        }
+    </div>
+</div>
+}
+
+@code {
+    private Org? org;
+    private List<ChangeLogEntry> entries = [];
+    private ChangeChainVerificationResult chain = new(true, 0, null, "Not verified yet.");
+
+    protected override async Task OnInitializedAsync()
+    {
+        org = await OrgCoord.GetTargetOrgAsync();
+        if (org is null) return;
+        entries = (await Store.GetChangeLogsAsync(null, org.Id)).ToList();
+        VerifyChain();
+    }
+
+    private void VerifyChain() => chain = ChangeLogService.VerifyChain(entries);
+}

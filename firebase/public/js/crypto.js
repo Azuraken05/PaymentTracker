@@ -70,6 +70,34 @@ export function generateReceiptNo(prefix) {
   return `${safePrefix}-${ymd}-${randomHex(3).toUpperCase()}`;
 }
 
+export function generateBatchReceiptNo(prefix) {
+  const clean = String(prefix || "RCP").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  const safePrefix = clean.length >= 2 ? clean.slice(0, 6) : "RCP";
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+  return `${safePrefix}-B-${ymd}-${randomHex(3).toUpperCase()}`;
+}
+
+export async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(String(text ?? ""));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function computeLineItemsHash(items) {
+  if (!Array.isArray(items) || !items.length) return "";
+  const canonical = items
+    .map((it) => [
+      (it.CategoryName || "").trim(),
+      (it.ItemName || "").trim(),
+      Number(it.Quantity || 1),
+      Number(it.UnitPrice || 0).toFixed(2),
+      Number(it.LineTotal || 0).toFixed(2)
+    ].join(":"))
+    .join(";");
+  return sha256Hex(canonical);
+}
+
 export function generateTurnoverSlipNo() {
   return generateReceiptNo("TRN");
 }
@@ -101,8 +129,8 @@ function getCreatedAtCanonical(obj) {
   return obj._rawCreatedAt ? String(obj._rawCreatedAt) : String(obj.CreatedAt);
 }
 
-export async function computePaymentSignature(secret, payment) {
-  const canonical = [
+async function buildPaymentCanonicalBase(payment) {
+  return [
     payment.ReceiptNo,
     payment.SectionId,
     (payment.FirstName || "").trim(),
@@ -112,6 +140,13 @@ export async function computePaymentSignature(secret, payment) {
     (payment.ReferenceNumber || "").trim(),
     getCreatedAtCanonical(payment)
   ].join("|");
+}
+
+export async function computePaymentSignature(secret, payment) {
+  let canonical = await buildPaymentCanonicalBase(payment);
+  if (Array.isArray(payment.Items) && payment.Items.length > 0) {
+    canonical += "|" + (await computeLineItemsHash(payment.Items));
+  }
   const bytes = await hmacSha256Bytes(secret, canonical);
   return toBase64Url(bytes);
 }
@@ -137,6 +172,9 @@ export async function verifyPaymentSignature(payment, scannedSig, candidateSecre
   for (const secret of candidateSecrets.filter(Boolean)) {
     const maui = await computePaymentSignature(secret, payment);
     if (maui === scannedSig) return true;
+
+    const v1Sig = toBase64Url(await hmacSha256Bytes(secret, await buildPaymentCanonicalBase(payment)));
+    if (v1Sig === scannedSig) return true;
 
     for (const ts of [createdStr, unixMs]) {
       const legacyCanonical = [
@@ -174,12 +212,76 @@ export function buildStudentIdentityKey(sectionId, studentNumber, firstName, las
     : `${sectionId}|${baseId}|${cleanPurpose}`;
 }
 
-export function validateStudentNumber(input) {
+export const DEFAULT_IDENTITY_POLICY = {
+  Label: "Student No.",
+  Prefix: "02000",
+  BodyLength: 6,
+  CharSet: "Digits",
+  Regex: "",
+  Required: false,
+  Example: "02000123456"
+};
+
+export function validateIdentity(input, policy = DEFAULT_IDENTITY_POLICY) {
+  const p = { ...DEFAULT_IDENTITY_POLICY, ...(policy || {}) };
   const raw = String(input || "").trim();
-  if (!raw) return { valid: true, normalized: null, error: null };
-  if (/^\d{6}$/.test(raw)) return { valid: true, normalized: `02000${raw}`, error: null };
-  if (/^02000\d{6}$/.test(raw)) return { valid: true, normalized: raw, error: null };
-  return { valid: false, normalized: null, error: "Student number must be blank or 02000 + 6 digits (11 digits total)." };
+  const label = p.Label || "Student No.";
+  if (!raw) {
+    if (p.Required) {
+      return { valid: false, normalized: null, error: `${label} is required.` };
+    }
+    return { valid: true, normalized: null, error: null };
+  }
+
+  if (p.Regex && p.Regex.trim()) {
+    try {
+      const rx = new RegExp(p.Regex.trim());
+      if (!rx.test(raw)) {
+        return { valid: false, normalized: null, error: `${label} does not match required format (${p.Example || p.Regex}).` };
+      }
+      return { valid: true, normalized: raw, error: null };
+    } catch {
+      // Fallback to rule fields if regex invalid
+    }
+  }
+
+  const prefix = String(p.Prefix || "").trim();
+  const bodyLen = Math.max(0, Number(p.BodyLength || 0));
+  const charClass = p.CharSet === "Alnum" ? "[A-Za-z0-9]" : "\\d";
+
+  if (prefix && bodyLen > 0) {
+    const bodyRx = new RegExp(`^${charClass}{${bodyLen}}$`);
+    if (bodyRx.test(raw)) {
+      return { valid: true, normalized: `${prefix}${raw}`, error: null };
+    }
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const fullRx = new RegExp(`^${escapedPrefix}${charClass}{${bodyLen}}$`);
+    if (fullRx.test(raw)) {
+      return { valid: true, normalized: raw, error: null };
+    }
+    return {
+      valid: false,
+      normalized: null,
+      error: `${label} must be ${prefix} + ${bodyLen} ${p.CharSet === "Alnum" ? "letters/digits" : "digits"} (e.g. ${p.Example || prefix + "0".repeat(bodyLen)}).`
+    };
+  }
+
+  if (bodyLen > 0) {
+    const rx = new RegExp(`^${charClass}{${bodyLen}}$`);
+    if (!rx.test(raw)) {
+      return {
+        valid: false,
+        normalized: null,
+        error: `${label} must be ${bodyLen} ${p.CharSet === "Alnum" ? "letters/digits" : "digits"}.`
+      };
+    }
+  }
+
+  return { valid: true, normalized: raw, error: null };
+}
+
+export function validateStudentNumber(input, policy = DEFAULT_IDENTITY_POLICY) {
+  return validateIdentity(input, policy);
 }
 
 export async function pbkdf2HashPassword(password, saltBase64) {
@@ -228,9 +330,11 @@ export async function renderQrToCanvas(canvas, text, sizePx = 220) {
   }
 }
 
-export async function downloadReceiptPng(payment, room) {
+export async function downloadReceiptPng(payment, room, orgBranding = null) {
+  const items = Array.isArray(payment.Items) ? payment.Items : [];
+  const extraHeight = items.length > 0 ? Math.min(items.length, 6) * 28 + 36 : 0;
   const w = 720;
-  const h = 1040;
+  const h = 1040 + extraHeight;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -247,16 +351,20 @@ export async function downloadReceiptPng(payment, room) {
   ctx.fill();
   ctx.stroke();
 
+  const headerTitle = orgBranding?.Name || room?.Name || "Payment Receipt";
+  const headerSub = orgBranding?.Subtitle || room?.OrganizationSubtitle || "Tamper-Evident QR Receipt";
+  const accentHex = orgBranding?.PrimaryColorHex || "#047857";
+
   ctx.fillStyle = "#0f172a";
   ctx.font = "bold 28px 'Plus Jakarta Sans', sans-serif";
-  ctx.fillText(room?.Name || "Payment Receipt", 72, 102);
+  ctx.fillText(headerTitle.slice(0, 28), 72, 102);
 
   ctx.fillStyle = "#475569";
   ctx.font = "18px 'Plus Jakarta Sans', sans-serif";
-  ctx.fillText(room?.OrganizationSubtitle || "Tamper-Evident QR Receipt", 72, 134);
+  ctx.fillText(headerSub.slice(0, 38), 72, 134);
 
   const statusText = payment.Status === 2 ? "VOIDED" : payment.Status === 1 ? "PARTIAL" : "PAID";
-  ctx.fillStyle = payment.Status === 2 ? "#b91c1c" : payment.Status === 1 ? "#b45309" : "#047857";
+  ctx.fillStyle = payment.Status === 2 ? "#b91c1c" : payment.Status === 1 ? "#b45309" : accentHex;
   ctx.beginPath();
   ctx.roundRect(w - 200, 74, 128, 42, 21);
   ctx.fill();
@@ -292,6 +400,23 @@ export async function downloadReceiptPng(payment, room) {
     ctx.textAlign = "right";
     ctx.fillText(String(v).slice(0, 34), w - 72, y);
     y += 42;
+  }
+  if (items.length > 0) {
+    ctx.fillStyle = "#475569";
+    ctx.font = "bold 15px 'Plus Jakarta Sans', sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("LINE ITEMS", 72, y + 6);
+    y += 28;
+    for (const it of items.slice(0, 6)) {
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "16px 'Plus Jakarta Sans', sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(`${it.CategoryName ? it.CategoryName + ": " : ""}${it.ItemName} x${it.Quantity || 1}`.slice(0, 38), 72, y);
+      ctx.textAlign = "right";
+      ctx.fillText(formatPhp(it.LineTotal), w - 72, y);
+      y += 26;
+    }
+    y += 8;
   }
   ctx.textAlign = "left";
 

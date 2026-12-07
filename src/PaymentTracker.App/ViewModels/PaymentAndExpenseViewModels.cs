@@ -31,17 +31,33 @@ public partial class NewPaymentViewModel : BaseViewModel
     [ObservableProperty] private string _errorText = string.Empty;
     [ObservableProperty] private string _duplicateBannerText = string.Empty;
     [ObservableProperty] private bool _hasDuplicateBanner;
+    [ObservableProperty] private string _identityLabel = "Student No. (Optional)";
+    [ObservableProperty] private string _identityPrefix = "02000";
+    [ObservableProperty] private bool _hasIdentityPrefix = true;
+    [ObservableProperty] private string _identityPlaceholder = "e.g., 02000123456";
+    [ObservableProperty] private bool _isBulkMode;
+    [ObservableProperty] private string _bulkPayerName = string.Empty;
+    [ObservableProperty] private string _bulkPlayersCsv = string.Empty;
+    [ObservableProperty] private string _draftCategoryName = "Props";
+    [ObservableProperty] private string _draftItemName = string.Empty;
+    [ObservableProperty] private string _draftItemQtyText = "1";
+    [ObservableProperty] private string _draftItemPriceText = string.Empty;
+    [ObservableProperty] private string _draftTotalText = "₱0.00";
 
     public ObservableCollection<string> EnabledModes { get; } = [];
     public ObservableCollection<RosterStudent> RosterMatches { get; } = [];
+    public ObservableCollection<PaymentItem> DraftItems { get; } = [];
 
     public bool IsOnlineMode => PaymentValidationHelper.IsOnline(SelectedMode);
     public bool IsOtherOnlineMode => string.Equals(SelectedMode, PaymentValidationHelper.ProviderOtherOnline, StringComparison.OrdinalIgnoreCase);
     public bool HasProofImage => !string.IsNullOrWhiteSpace(LocalProofPath) && File.Exists(LocalProofPath);
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
+    public bool IsSingleMode => !IsBulkMode;
+    public bool HasDraftItems => DraftItems.Count > 0;
 
     private Room? _room;
     private Section? _section;
+    private IdentityFormatPolicy _policy = IdentityFormatPolicy.CreateDefaultSti();
     private List<Payment> _sectionPayments = [];
 
     public NewPaymentViewModel(
@@ -64,6 +80,7 @@ public partial class NewPaymentViewModel : BaseViewModel
 
     partial void OnLocalProofPathChanged(string? value) => OnPropertyChanged(nameof(HasProofImage));
     partial void OnErrorTextChanged(string value) => OnPropertyChanged(nameof(HasError));
+    partial void OnIsBulkModeChanged(bool value) => OnPropertyChanged(nameof(IsSingleMode));
     partial void OnFirstNameChanged(string value) => EvaluateInlineDuplicatePreview();
     partial void OnLastNameChanged(string value) => EvaluateInlineDuplicatePreview();
     partial void OnStudentNumberSuffixChanged(string value) => EvaluateInlineDuplicatePreview();
@@ -76,6 +93,12 @@ public partial class NewPaymentViewModel : BaseViewModel
         if (_section is null) return;
         _room = await _store.GetRoomAsync(_section.RoomId);
         if (_room is null) return;
+
+        _policy = await _workspace.GetEffectiveIdentityPolicyAsync(_room);
+        IdentityLabel = _policy.Required ? $"{_policy.Label} (Required)" : $"{_policy.Label} (Optional)";
+        IdentityPrefix = _policy.Prefix ?? string.Empty;
+        HasIdentityPrefix = !string.IsNullOrWhiteSpace(IdentityPrefix);
+        IdentityPlaceholder = string.IsNullOrWhiteSpace(_policy.Example) ? "Enter ID" : $"e.g., {_policy.Example}";
 
         SectionName = _section.Name;
         if (_section.TargetFeeAmount > 0m && string.IsNullOrWhiteSpace(AmountText))
@@ -112,7 +135,7 @@ public partial class NewPaymentViewModel : BaseViewModel
             return;
         }
 
-        var (_, normSn, _) = PaymentValidationHelper.ValidateAndNormalizeStudentNumber(StudentNumberSuffix);
+        var (_, normSn, _) = PaymentValidationHelper.ValidateAndNormalizeIdentity(StudentNumberSuffix, _policy);
         var check = DuplicatePaymentGuard.CheckDuplicate(
             _sectionPayments, _section.Id, normSn, FirstName, LastName, Purpose, _section.TargetFeeAmount);
 
@@ -146,6 +169,56 @@ public partial class NewPaymentViewModel : BaseViewModel
 
     [RelayCommand]
     private void SelectPaymentMode(string mode) => SelectedMode = mode;
+
+    [RelayCommand]
+    private void AddDraftItem()
+    {
+        ErrorText = string.Empty;
+        if (string.IsNullOrWhiteSpace(DraftItemName))
+        {
+            ErrorText = "Enter an item name to add.";
+            return;
+        }
+        if (!decimal.TryParse(DraftItemPriceText, NumberStyles.Number, CultureInfo.InvariantCulture, out var price) || price <= 0m)
+        {
+            ErrorText = "Enter a unit price greater than ₱0.00.";
+            return;
+        }
+        var qty = int.TryParse(DraftItemQtyText, out var q) && q > 0 ? q : 1;
+        var catName = string.IsNullOrWhiteSpace(DraftCategoryName) ? "General" : DraftCategoryName.Trim();
+        DraftItems.Add(new PaymentItem
+        {
+            CategoryId = catName.ToLowerInvariant().Replace(' ', '_'),
+            CategoryName = catName,
+            ItemName = DraftItemName.Trim(),
+            Quantity = qty,
+            UnitPrice = price,
+            LineTotal = price * qty
+        });
+        DraftItemName = string.Empty;
+        DraftItemQtyText = "1";
+        DraftItemPriceText = string.Empty;
+        RefreshDraftTotals();
+    }
+
+    [RelayCommand]
+    private void RemoveDraftItem(PaymentItem item)
+    {
+        DraftItems.Remove(item);
+        RefreshDraftTotals();
+    }
+
+    private void RefreshDraftTotals()
+    {
+        OnPropertyChanged(nameof(HasDraftItems));
+        var sum = DraftItems.Sum(i => i.LineTotal);
+        DraftTotalText = CurrencyFormatter.FormatPhp(sum);
+        if (DraftItems.Count > 0)
+        {
+            AmountText = sum.ToString("0.00", CultureInfo.InvariantCulture);
+            Purpose = string.Join(", ", DraftItems.Select(i => i.Quantity > 1 ? $"{i.ItemName} x{i.Quantity}" : i.ItemName));
+        }
+    }
 
     [RelayCommand]
     private async Task PickProofFromGalleryAsync()
@@ -201,7 +274,59 @@ public partial class NewPaymentViewModel : BaseViewModel
             ? CustomProviderName.Trim()
             : SelectedMode;
 
-        var (snValid, normSn, snErr) = PaymentValidationHelper.ValidateAndNormalizeStudentNumber(StudentNumberSuffix);
+        if (IsBulkMode)
+        {
+            var players = new List<(string FirstName, string LastName, string? StudentNumber, IReadOnlyList<PaymentItem> Items)>();
+            var sharedItems = DraftItems.Count > 0
+                ? DraftItems.ToList()
+                : new List<PaymentItem>
+                {
+                    new()
+                    {
+                        CategoryId = "general",
+                        CategoryName = "General",
+                        ItemName = string.IsNullOrWhiteSpace(Purpose) ? _section.Name : Purpose.Trim(),
+                        Quantity = 1,
+                        UnitPrice = amount,
+                        LineTotal = amount
+                    }
+                };
+            foreach (var rawLine in (BulkPlayersCsv ?? string.Empty).Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = rawLine.Split(',').Select(x => x.Trim()).ToArray();
+                if (parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[0]) && !string.IsNullOrWhiteSpace(parts[1]))
+                {
+                    players.Add((parts[0], parts[1], parts.Length >= 3 ? parts[2] : null, sharedItems));
+                }
+            }
+            if (players.Count == 0)
+            {
+                ErrorText = "Enter at least one player line: FirstName,LastName,IdNo";
+                return;
+            }
+            try
+            {
+                await RunBusyAsync($"Issuing {players.Count} unique QR receipts...", async () =>
+                {
+                    var (batch, children) = await _workspace.RecordBulkBatchPaymentsAsync(
+                        _room.Id, _section.Id, BulkPayerName, effectiveMode, ReferenceNumber, LocalProofPath, players);
+                    _ = _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
+                    await ShowAlertAsync("Bulk Receipts Issued", $"Batch {batch.BatchReceiptNo} created {children.Count} uniquely signed receipts.");
+                    if (children.Count > 0)
+                    {
+                        await Shell.Current.GoToAsync($"../ReceiptDetailPage?paymentId={Uri.EscapeDataString(children[0].Id)}");
+                    }
+                });
+            }
+            catch (DomainRuleException ex)
+            {
+                ErrorText = ex.Message;
+            }
+            return;
+        }
+
+        var policy = await _workspace.GetEffectiveIdentityPolicyAsync(_room);
+        var (snValid, normSn, snErr) = PaymentValidationHelper.ValidateAndNormalizeIdentity(StudentNumberSuffix, policy);
         if (!snValid)
         {
             ErrorText = snErr!;
@@ -213,6 +338,25 @@ public partial class NewPaymentViewModel : BaseViewModel
         if (!proofValid)
         {
             ErrorText = proofErr!;
+            return;
+        }
+
+        if (DraftItems.Count > 0)
+        {
+            try
+            {
+                await RunBusyAsync("Issuing multi-item signed QR receipt...", async () =>
+                {
+                    var created = await _workspace.RecordMultiItemPaymentAsync(
+                        _room.Id, _section.Id, FirstName, LastName, StudentNumberSuffix, DraftItems.ToList(), effectiveMode, ReferenceNumber, LocalProofPath);
+                    _ = _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
+                    await Shell.Current.GoToAsync($"../ReceiptDetailPage?paymentId={Uri.EscapeDataString(created.Id)}");
+                });
+            }
+            catch (DomainRuleException ex)
+            {
+                ErrorText = ex.Message;
+            }
             return;
         }
 
@@ -479,8 +623,10 @@ public partial class ReceiptDetailViewModel : BaseViewModel
     [ObservableProperty] private string? _proofImagePath;
     [ObservableProperty] private bool _hasProofImage;
     [ObservableProperty] private bool _canEditOrVoid;
+    [ObservableProperty] private bool _hasLineItems;
 
     public ObservableCollection<AuditLog> EditHistory { get; } = [];
+    public ObservableCollection<PaymentItem> LineItems { get; } = [];
 
     private Payment? _payment;
     private Room? _room;
@@ -545,6 +691,12 @@ public partial class ReceiptDetailViewModel : BaseViewModel
         {
             EditHistory.Add(log);
         }
+
+        var payItems = await _store.GetPaymentItemsAsync(_payment.Id);
+        _payment.Items = payItems.ToList();
+        LineItems.Clear();
+        foreach (var pi in payItems) LineItems.Add(pi);
+        HasLineItems = LineItems.Count > 0;
     }
 
     [RelayCommand]
@@ -695,6 +847,93 @@ public partial class AddExpenseViewModel : BaseViewModel
             {
                 await _workspace.RecordExpenseAsync(
                     _section.RoomId, _section.Id, Title, amount, SelectedCategory, Notes, PaidFromCash, LocalProofPath);
+                _ = _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
+                await Shell.Current.GoToAsync("..");
+            });
+        }
+        catch (DomainRuleException ex)
+        {
+            ErrorText = ex.Message;
+        }
+    }
+}
+
+[QueryProperty(nameof(SectionId), "sectionId")]
+public partial class AddDisbursementViewModel : BaseViewModel
+{
+    private readonly ILocalWorkspaceStore _store;
+    private readonly LedgerWorkspaceService _workspace;
+    private readonly IProofImageService _proofService;
+    private readonly SyncEngine _syncEngine;
+
+    [ObservableProperty] private string _sectionId = string.Empty;
+    [ObservableProperty] private string _sectionName = string.Empty;
+    [ObservableProperty] private DisbursementType _selectedType = DisbursementType.FundRelease;
+    [ObservableProperty] private string _payeeName = string.Empty;
+    [ObservableProperty] private string _payeeIdentity = string.Empty;
+    [ObservableProperty] private string _amountText = string.Empty;
+    [ObservableProperty] private string _paymentMode = PaymentValidationHelper.ProviderCash;
+    [ObservableProperty] private string _reason = string.Empty;
+    [ObservableProperty] private string? _localProofPath;
+    [ObservableProperty] private string _errorText = string.Empty;
+
+    public IReadOnlyList<DisbursementType> DisbursementTypes { get; } = Enum.GetValues<DisbursementType>();
+    public IReadOnlyList<string> Modes { get; } = [PaymentValidationHelper.ProviderCash, PaymentValidationHelper.ProviderGCash, PaymentValidationHelper.ProviderMaya, PaymentValidationHelper.ProviderBankTransfer];
+
+    private Section? _section;
+
+    public AddDisbursementViewModel(
+        ILocalWorkspaceStore store,
+        LedgerWorkspaceService workspace,
+        IProofImageService proofService,
+        SyncEngine syncEngine)
+    {
+        _store = store;
+        _workspace = workspace;
+        _proofService = proofService;
+        _syncEngine = syncEngine;
+    }
+
+    public async Task LoadAsync()
+    {
+        if (string.IsNullOrWhiteSpace(SectionId)) return;
+        _section = await _store.GetSectionAsync(SectionId);
+        SectionName = _section?.Name ?? string.Empty;
+    }
+
+    [RelayCommand]
+    private async Task PickProofAsync()
+    {
+        try
+        {
+            var photos = await MediaPicker.Default.PickPhotosAsync(new MediaPickerOptions { Title = "Select Release Proof", SelectionLimit = 1 });
+            var photo = photos.FirstOrDefault();
+            if (photo is null) return;
+            await using var stream = await photo.OpenReadAsync();
+            LocalProofPath = await _proofService.SaveCompressedProofAsync(stream, "disbursement_proofs", "DSB");
+        }
+        catch (Exception ex)
+        {
+            await ShowAlertAsync("Image Error", ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task SaveDisbursementAsync()
+    {
+        ErrorText = string.Empty;
+        if (_section is null) return;
+        if (!decimal.TryParse(AmountText, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) || amount <= 0m)
+        {
+            ErrorText = "Enter a valid amount greater than ₱0.00.";
+            return;
+        }
+        try
+        {
+            await RunBusyAsync("Recording cash release...", async () =>
+            {
+                await _workspace.RecordDisbursementAsync(
+                    _section.RoomId, _section.Id, SelectedType, PayeeName, PayeeIdentity, Reason, amount, PaymentMode, null, LocalProofPath);
                 _ = _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
                 await Shell.Current.GoToAsync("..");
             });

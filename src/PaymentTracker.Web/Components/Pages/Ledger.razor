@@ -1,0 +1,391 @@
+@page "/ledger"
+@inject ILocalWorkspaceStore Store
+@inject ISessionService Session
+@inject LedgerWorkspaceService Workspace
+
+<div class="pt-stack">
+    <div class="pt-between">
+        <h1 style="margin:0;">Ledger &amp; Folders</h1>
+        <div class="pt-row">
+            <input class="pt-input" style="width:200px;" @bind="newFolderName" placeholder="New folder name..." />
+            <input class="pt-input" style="width:110px;" type="number" @bind="newFolderFee" placeholder="Fee ₱" />
+            <button class="pt-btn pt-btn-primary" @onclick="CreateFolderAsync">Create Folder</button>
+        </div>
+    </div>
+
+    <div class="pt-row">
+        @foreach (var sec in sections)
+        {
+            <button class="pt-btn @(selectedSection?.Id == sec.Id ? "pt-btn-accent" : "pt-btn-secondary")"
+                    @onclick="() => SelectSectionAsync(sec)">
+                @sec.Name (@CurrencyFormatter.FormatPhp(sec.TargetFeeAmount))
+            </button>
+        }
+    </div>
+
+    @if (selectedSection is not null)
+    {
+        <div class="pt-grid">
+            <StatCard Label="Gross In" Value="@CurrencyFormatter.FormatPhp(summary?.TotalGrossCollected ?? 0m)" />
+            <StatCard Label="Expenses" Value="@CurrencyFormatter.FormatPhp(summary?.TotalExpenses ?? 0m)" />
+            <StatCard Label="Cash Releases" Value="@CurrencyFormatter.FormatPhp(summary?.TotalDisbursements ?? 0m)" />
+            <StatCard Label="Net Balance" Value="@CurrencyFormatter.FormatPhp(summary?.NetBalance ?? 0m)" />
+        </div>
+
+        <div class="pt-row">
+            <button class="pt-btn @(tab == "pay" ? "pt-btn-primary" : "pt-btn-secondary")" @onclick='() => tab = "pay"'>Multi-Item / Bulk Payment</button>
+            <button class="pt-btn @(tab == "disb" ? "pt-btn-primary" : "pt-btn-secondary")" @onclick='() => tab = "disb"'>Release Cash / Refund</button>
+            <button class="pt-btn @(tab == "dues" ? "pt-btn-primary" : "pt-btn-secondary")" @onclick='() => tab = "dues"'>Dues &amp; CSV Roster</button>
+            <button class="pt-btn @(tab == "recon" ? "pt-btn-primary" : "pt-btn-secondary")" @onclick='() => tab = "recon"'>Close Period</button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(feedback))
+        {
+            <div class="pt-pill @(feedbackError ? "bad" : "ok")">@feedback</div>
+        }
+
+        @if (tab == "pay")
+        {
+            <div class="pt-two-pane">
+                <div class="pt-card pt-stack">
+                    <div class="pt-between">
+                        <strong>@(bulkMode ? "Bulk Split Payment" : "New Multi-Item Receipt")</strong>
+                        <label class="pt-row small">
+                            <input type="checkbox" @bind="bulkMode" />
+                            <span>Bulk Multi-Player Mode</span>
+                        </label>
+                    </div>
+
+                    @if (!bulkMode)
+                    {
+                        <div class="pt-row">
+                            <input class="pt-input" style="flex:1;" @bind="payFirst" placeholder="First Name" />
+                            <input class="pt-input" style="flex:1;" @bind="payLast" placeholder="Last Name" />
+                        </div>
+                        <input class="pt-input mono" @bind="payIdNo" placeholder="@($"{policy.Label} (e.g., {policy.Example})")" />
+                    }
+                    else
+                    {
+                        <input class="pt-input" @bind="bulkPayerName" placeholder="Who handed money (optional)" />
+                        <textarea class="pt-textarea mono small" rows="3" @bind="bulkPlayersCsv" placeholder="One player per line: FirstName,LastName,IdNo"></textarea>
+                    }
+
+                    <div class="pt-row">
+                        <input class="pt-input" style="flex:1;" @bind="itemCatName" placeholder="Category (e.g. Props)" />
+                        <input class="pt-input" style="flex:1;" @bind="itemName" placeholder="Item (e.g. Pom-poms)" />
+                        <input class="pt-input" style="width:70px;" type="number" @bind="itemQty" />
+                        <input class="pt-input" style="width:100px;" type="number" @bind="itemPrice" placeholder="Price" />
+                        <button class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="AddDraftItem">Add Item</button>
+                    </div>
+
+                    @if (draftItems.Count > 0)
+                    {
+                        <div class="pt-stack">
+                            @foreach (var d in draftItems)
+                            {
+                                <div class="pt-between small">
+                                    <span>@d.CategoryName: <strong>@d.ItemName</strong> x @d.Quantity</span>
+                                    <span class="mono">@CurrencyFormatter.FormatPhp(d.UnitPrice * d.Quantity)</span>
+                                </div>
+                            }
+                            <div class="pt-between" style="border-top:1px solid var(--outline);padding-top:8px;">
+                                <strong>Total</strong>
+                                <strong class="mono">@CurrencyFormatter.FormatPhp(draftItems.Sum(i => i.UnitPrice * i.Quantity))</strong>
+                            </div>
+                        </div>
+                    }
+
+                    <div class="pt-row">
+                        <select class="pt-select" style="flex:1;" @bind="payMode">
+                            <option>Cash</option><option>GCash</option><option>Maya</option><option>Bank Transfer</option>
+                        </select>
+                        <input class="pt-input" style="flex:1;" @bind="payRef" placeholder="Reference ID (for online)" />
+                    </div>
+
+                    <button class="pt-btn pt-btn-accent" @onclick="SubmitPaymentAsync">
+                        @(bulkMode ? "Generate Unique Receipts per Player" : "Issue Signed Receipt")
+                    </button>
+                </div>
+
+                <div class="pt-card pt-stack">
+                    <strong>Receipts (@payments.Count)</strong>
+                    <div class="pt-table-wrap">
+                        <table class="pt-table">
+                            <thead><tr><th>Receipt #</th><th>Payer</th><th>Amount</th><th>Status</th></tr></thead>
+                            <tbody>
+                                @foreach (var p in payments)
+                                {
+                                    <tr @onclick="() => selectedTicket = p" style="cursor:pointer;">
+                                        <td class="mono small">@p.ReceiptNo</td>
+                                        <td>@p.FullName</td>
+                                        <td class="mono">@CurrencyFormatter.FormatPhp(p.Amount)</td>
+                                        <td><span class="pt-pill @(p.IsVoided ? "bad" : "ok")">@p.Status</span></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    @if (selectedTicket is not null)
+                    {
+                        <ReceiptTicketView Payment="@selectedTicket" Room="@room" Items="@selectedTicketItems" />
+                    }
+                </div>
+            </div>
+        }
+        else if (tab == "disb")
+        {
+            <div class="pt-two-pane">
+                <div class="pt-card pt-stack">
+                    <strong>Release Cash / Refund</strong>
+                    <select class="pt-select" @bind="disbType">
+                        @foreach (var dt in Enum.GetValues<DisbursementType>())
+                        {
+                            <option value="@dt">@dt</option>
+                        }
+                    </select>
+                    <input class="pt-input" @bind="disbPayee" placeholder="Payee Name" />
+                    <input class="pt-input" @bind="disbReason" placeholder="Reason" />
+                    <input class="pt-input mono" type="number" @bind="disbAmount" placeholder="Amount ₱" />
+                    <button class="pt-btn pt-btn-primary" @onclick="SubmitDisbursementAsync">Record Cash Release</button>
+                </div>
+                <div class="pt-card pt-stack">
+                    <strong>Disbursements (@disbursements.Count)</strong>
+                    @foreach (var d in disbursements)
+                    {
+                        <div class="pt-between">
+                            <div>
+                                <strong>@d.PayeeName</strong> <span class="pt-pill">@d.Type</span>
+                                <div class="small muted">@d.Reason</div>
+                            </div>
+                            <span class="mono">@CurrencyFormatter.FormatPhp(d.Amount)</span>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+        else if (tab == "dues")
+        {
+            <div class="pt-two-pane">
+                <div class="pt-card pt-stack">
+                    <strong>Bulk Roster CSV Import</strong>
+                    <textarea class="pt-textarea mono small" rows="5" @bind="rosterCsv" placeholder="FirstName,LastName,StudentNumber"></textarea>
+                    <button class="pt-btn pt-btn-accent" @onclick="ImportCsvAsync">Import &amp; Validate Against Policy</button>
+                </div>
+                <div class="pt-card pt-stack">
+                    <strong>Dues Status (@duesRows.Count students)</strong>
+                    <div class="pt-table-wrap">
+                        <table class="pt-table">
+                            <thead><tr><th>Student</th><th>Paid</th><th>Due</th><th>Status</th></tr></thead>
+                            <tbody>
+                                @foreach (var r in duesRows)
+                                {
+                                    <tr>
+                                        <td>@r.FullName</td>
+                                        <td class="mono">@CurrencyFormatter.FormatPhp(r.TotalPaid)</td>
+                                        <td class="mono">@CurrencyFormatter.FormatPhp(r.BalanceDue)</td>
+                                        <td><span class="pt-pill @(r.Status == DuesStatus.Paid ? "ok" : "warn")">@r.Status</span></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        }
+        else if (tab == "recon")
+        {
+            <div class="pt-card pt-form-wrap pt-stack">
+                <strong>Period Close Reconciliation</strong>
+                <input class="pt-input" @bind="reconLabel" placeholder="Period label (e.g., Week 1 Close)" />
+                <input class="pt-input mono" type="number" @bind="reconCounted" placeholder="Physical Counted Cash ₱" />
+                <button class="pt-btn pt-btn-primary" @onclick="ClosePeriodAsync">Close Period &amp; Lock Carry-Forward</button>
+                @foreach (var rc in reconciliations)
+                {
+                    <div class="pt-between small">
+                        <span><strong>@rc.Label</strong> by @rc.ClosedByName</span>
+                        <span class="mono">Carry Forward: @CurrencyFormatter.FormatPhp(rc.CarryForwardBalance) (Var: @CurrencyFormatter.FormatPhp(rc.Variance))</span>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private Room? room;
+    private IdentityFormatPolicy policy = IdentityFormatPolicy.CreateDefaultSti();
+    private List<Section> sections = [];
+    private Section? selectedSection;
+    private SectionFinancialSummary? summary;
+    private List<Payment> payments = [];
+    private List<Disbursement> disbursements = [];
+    private List<StudentDuesRow> duesRows = [];
+    private List<ReconciliationPeriod> reconciliations = [];
+
+    private Payment? selectedTicket;
+    private List<PaymentItem> selectedTicketItems = [];
+
+    private string tab = "pay";
+    private string feedback = string.Empty;
+    private bool feedbackError;
+    private string newFolderName = string.Empty;
+    private decimal newFolderFee;
+
+    private bool bulkMode;
+    private string payFirst = string.Empty;
+    private string payLast = string.Empty;
+    private string payIdNo = string.Empty;
+    private string bulkPayerName = string.Empty;
+    private string bulkPlayersCsv = string.Empty;
+    private string payMode = "Cash";
+    private string payRef = string.Empty;
+
+    private string itemCatName = "Props";
+    private string itemName = "Pom-poms";
+    private int itemQty = 1;
+    private decimal itemPrice = 150m;
+    private List<PaymentItem> draftItems = [];
+
+    private DisbursementType disbType = DisbursementType.FundRelease;
+    private string disbPayee = string.Empty;
+    private string disbReason = string.Empty;
+    private decimal disbAmount;
+
+    private string rosterCsv = string.Empty;
+    private string reconLabel = $"Close {DateTime.Now:yyyy-MM-dd}";
+    private decimal reconCounted;
+
+    protected override async Task OnInitializedAsync()
+    {
+        room = await Workspace.EnsureDefaultPersonalRoomAsync();
+        policy = await Workspace.GetEffectiveIdentityPolicyAsync(room);
+        sections = (await Store.GetSectionsAsync(room.Id)).Where(s => !s.IsDeleted).ToList();
+        if (sections.Count > 0) await SelectSectionAsync(sections[0]);
+    }
+
+    private async Task CreateFolderAsync()
+    {
+        if (room is null || string.IsNullOrWhiteSpace(newFolderName)) return;
+        var sec = await Workspace.CreateSectionAsync(room.Id, newFolderName, string.Empty, newFolderFee);
+        sections.Add(sec);
+        newFolderName = string.Empty;
+        await SelectSectionAsync(sec);
+    }
+
+    private async Task SelectSectionAsync(Section sec)
+    {
+        selectedSection = sec;
+        await ReloadSectionAsync();
+    }
+
+    private async Task ReloadSectionAsync()
+    {
+        if (room is null || selectedSection is null) return;
+        var allPays = await Store.GetPaymentsByRoomAsync(room.Id);
+        var allExps = await Store.GetExpensesByRoomAsync(room.Id);
+        var allDisbs = await Store.GetDisbursementsByRoomAsync(room.Id);
+        summary = SectionFinancialCalculator.CalculateSummary(selectedSection, sections, allPays, allExps, allDisbs);
+        payments = allPays.Where(p => p.SectionId == selectedSection.Id && !p.IsDeleted).ToList();
+        disbursements = allDisbs.Where(d => d.SectionId == selectedSection.Id && !d.IsDeleted).ToList();
+        var roster = await Store.GetRosterBySectionAsync(selectedSection.Id);
+        duesRows = DuesCalculator.ComputeFolderDues(selectedSection, roster, payments).ToList();
+        reconciliations = (await Store.GetReconciliationsByRoomAsync(room.Id)).ToList();
+        if (selectedTicket is not null)
+        {
+            selectedTicketItems = (await Store.GetPaymentItemsAsync(selectedTicket.Id)).ToList();
+        }
+    }
+
+    private void AddDraftItem()
+    {
+        if (string.IsNullOrWhiteSpace(itemName) || itemPrice <= 0m) return;
+        draftItems.Add(new PaymentItem
+        {
+            CategoryId = itemCatName.ToLowerInvariant().Replace(" ", "_"),
+            CategoryName = itemCatName.Trim(),
+            ItemName = itemName.Trim(),
+            Quantity = Math.Max(1, itemQty),
+            UnitPrice = itemPrice,
+            LineTotal = itemPrice * Math.Max(1, itemQty)
+        });
+    }
+
+    private async Task SubmitPaymentAsync()
+    {
+        feedback = string.Empty;
+        feedbackError = false;
+        if (room is null || selectedSection is null) return;
+        if (draftItems.Count == 0) AddDraftItem();
+
+        try
+        {
+            if (bulkMode)
+            {
+                var lines = bulkPlayersCsv.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
+                var players = new List<(string, string, string?, IReadOnlyList<PaymentItem>)>();
+                foreach (var l in lines)
+                {
+                    var parts = l.Split(',').Select(x => x.Trim()).ToArray();
+                    if (parts.Length >= 2)
+                    {
+                        players.Add((parts[0], parts[1], parts.Length >= 3 ? parts[2] : null, draftItems));
+                    }
+                }
+                var (batch, children) = await Workspace.RecordBulkBatchPaymentsAsync(room.Id, selectedSection.Id, bulkPayerName, payMode, payRef, null, players);
+                feedback = $"Created batch {batch.BatchReceiptNo} with {children.Count} unique signed receipts.";
+                selectedTicket = children.FirstOrDefault();
+            }
+            else
+            {
+                var p = await Workspace.RecordMultiItemPaymentAsync(room.Id, selectedSection.Id, payFirst, payLast, payIdNo, draftItems, payMode, payRef, null);
+                feedback = $"Issued signed receipt {p.ReceiptNo} ({CurrencyFormatter.FormatPhp(p.Amount)}).";
+                selectedTicket = p;
+            }
+            draftItems.Clear();
+            await ReloadSectionAsync();
+        }
+        catch (DomainRuleException ex)
+        {
+            feedback = ex.Message;
+            feedbackError = true;
+        }
+    }
+
+    private async Task SubmitDisbursementAsync()
+    {
+        feedback = string.Empty;
+        feedbackError = false;
+        if (room is null || selectedSection is null) return;
+        try
+        {
+            await Workspace.RecordDisbursementAsync(room.Id, selectedSection.Id, disbType, disbPayee, null, disbReason, disbAmount, "Cash", null, null);
+            feedback = $"Recorded {disbType} ({CurrencyFormatter.FormatPhp(disbAmount)}) to {disbPayee}.";
+            disbPayee = string.Empty;
+            disbReason = string.Empty;
+            disbAmount = 0m;
+            await ReloadSectionAsync();
+        }
+        catch (DomainRuleException ex)
+        {
+            feedback = ex.Message;
+            feedbackError = true;
+        }
+    }
+
+    private async Task ImportCsvAsync()
+    {
+        if (room is null || selectedSection is null) return;
+        var res = await Workspace.ImportRosterCsvAsync(room.Id, selectedSection.Id, rosterCsv);
+        feedback = $"Imported {res.ValidStudents.Count} student(s). {(res.RowErrors.Count > 0 ? string.Join(" | ", res.RowErrors.Take(2)) : string.Empty)}";
+        feedbackError = res.RowErrors.Count > 0 && res.ValidStudents.Count == 0;
+        await ReloadSectionAsync();
+    }
+
+    private async Task ClosePeriodAsync()
+    {
+        if (room is null) return;
+        var p = await Workspace.CloseReconciliationPeriodAsync(room.Id, reconLabel, 0L, 0m, reconCounted);
+        feedback = $"Period \"{p.Label}\" closed. Carry forward: {CurrencyFormatter.FormatPhp(p.CarryForwardBalance)}.";
+        await ReloadSectionAsync();
+    }
+}

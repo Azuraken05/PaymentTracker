@@ -1,0 +1,13 @@
+<span class="pt-pill @PillClass">@Operation.ToString().ToUpperInvariant()</span>
+
+@code {
+    [Parameter, EditorRequired] public ChangeOperation Operation { get; set; }
+
+    private string PillClass => Operation switch
+    {
+        ChangeOperation.Create => "ok",
+        ChangeOperation.Update => "warn",
+        ChangeOperation.Delete => "bad",
+        _ => ""
+    };
+}

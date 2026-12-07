@@ -9,7 +9,8 @@ public sealed record SectionFinancialSummary(
     decimal TotalExpenses,
     decimal NetBalance,
     int MergedSubfolderCount,
-    int ActiveReceiptCount);
+    int ActiveReceiptCount,
+    decimal TotalDisbursements = 0m);
 
 public static class SectionFinancialCalculator
 {
@@ -17,7 +18,8 @@ public static class SectionFinancialCalculator
         Section targetSection,
         IReadOnlyList<Section> allRoomSections,
         IReadOnlyList<Payment> allRoomPayments,
-        IReadOnlyList<Expense> allRoomExpenses)
+        IReadOnlyList<Expense> allRoomExpenses,
+        IReadOnlyList<Disbursement>? allRoomDisbursements = null)
     {
         var activePayments = allRoomPayments
             .Where(p => !p.IsDeleted && !p.IsVoided)
@@ -34,6 +36,11 @@ public static class SectionFinancialCalculator
                         string.Equals(e.SectionId, targetSection.Id, StringComparison.Ordinal))
             .Sum(e => e.Amount);
 
+        var totalDisbursements = (allRoomDisbursements ?? [])
+            .Where(d => d.IsActiveRelease &&
+                        string.Equals(d.SectionId, targetSection.Id, StringComparison.Ordinal))
+            .Sum(d => d.Amount);
+
         var mergedSubfolders = allRoomSections
             .Where(s => !s.IsDeleted &&
                         string.Equals(s.ParentSectionId, targetSection.Id, StringComparison.Ordinal) &&
@@ -46,7 +53,7 @@ public static class SectionFinancialCalculator
             .Sum(p => p.Amount);
 
         var totalGross = directGross + mergedGross;
-        var netBalance = totalGross - totalExpenses;
+        var netBalance = totalGross - totalExpenses - totalDisbursements;
 
         return new SectionFinancialSummary(
             directGross,
@@ -55,6 +62,7 @@ public static class SectionFinancialCalculator
             totalExpenses,
             netBalance,
             mergedSubfolders.Count,
-            directPayments.Count);
+            directPayments.Count,
+            totalDisbursements);
     }
 }

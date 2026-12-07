@@ -77,6 +77,8 @@ public sealed class MauiSessionService : ISessionService
     private const string KeyEmail = "session_email";
     private const string KeyVerified = "session_email_verified";
     private const string KeyActiveRoomId = "session_active_room_id";
+    private const string KeyActiveOrgId = "session_active_org_id";
+    private const string KeyOrgRole = "session_org_role";
     private const string KeyHasAccessToken = "session_has_access_token";
     private const string KeyAccessToken = "session_access_token";
     private const string KeyRefreshToken = "session_refresh_token";
@@ -84,8 +86,8 @@ public sealed class MauiSessionService : ISessionService
     private readonly ISecretStore _secrets;
 
     public UserSessionState Current { get; private set; } = new(
-        AccountMode.Guest,
-        "guest-local",
+        ConnectivityState.Online,
+        string.Empty,
         "Treasurer",
         string.Empty,
         false,
@@ -101,46 +103,35 @@ public sealed class MauiSessionService : ISessionService
 
     public async Task InitializeAsync()
     {
-        var hasSaved = Preferences.Default.ContainsKey(KeyMode);
+        var hasSaved = Preferences.Default.ContainsKey(KeyUserId);
         if (!hasSaved)
         {
-            Current = new UserSessionState(AccountMode.Guest, string.Empty, "Treasurer", string.Empty, false, null, false);
+            Current = new UserSessionState(ConnectivityState.Online, string.Empty, "Treasurer", string.Empty, false, null, false);
             return;
         }
 
-        var mode = (AccountMode)Preferences.Default.Get(KeyMode, (int)AccountMode.Guest);
-        var uid = Preferences.Default.Get(KeyUserId, "guest-local");
+        var uid = Preferences.Default.Get(KeyUserId, string.Empty);
         var name = Preferences.Default.Get(KeyDisplayName, "Treasurer");
         var email = Preferences.Default.Get(KeyEmail, string.Empty);
         var verified = Preferences.Default.Get(KeyVerified, false);
         var activeRoom = Preferences.Default.Get<string?>(KeyActiveRoomId, null);
+        var activeOrg = Preferences.Default.Get<string?>(KeyActiveOrgId, null);
+        OrgRole? orgRole = Preferences.Default.ContainsKey(KeyOrgRole)
+            ? (OrgRole)Preferences.Default.Get(KeyOrgRole, (int)OrgRole.Pending)
+            : null;
 
-        var isAuth = mode == AccountMode.Guest ||
-                     (Preferences.Default.ContainsKey(KeyHasAccessToken)
-                         ? Preferences.Default.Get(KeyHasAccessToken, false)
-                         : !string.IsNullOrWhiteSpace(await _secrets.GetAsync(KeyAccessToken)));
-        Current = new UserSessionState(mode, uid, name, email, verified, activeRoom, isAuth);
+        // Hard rule: never restore legacy pre-rev2 guest sessions as authenticated.
+        var hasToken = Preferences.Default.ContainsKey(KeyHasAccessToken)
+            ? Preferences.Default.Get(KeyHasAccessToken, false)
+            : !string.IsNullOrWhiteSpace(await _secrets.GetAsync(KeyAccessToken));
+        var isAuth = hasToken && !string.IsNullOrWhiteSpace(uid) && !uid.StartsWith("guest-", StringComparison.Ordinal);
+
+        var conn = Connectivity.Current.NetworkAccess == NetworkAccess.Internet
+            ? ConnectivityState.Online
+            : ConnectivityState.Offline;
+
+        Current = new UserSessionState(conn, isAuth ? uid : string.Empty, name, email, verified, activeRoom, isAuth, activeOrg, orgRole);
         SessionChanged?.Invoke(this, Current);
-    }
-
-    public Task StartGuestAsync()
-    {
-        var uid = Preferences.Default.Get(KeyUserId, string.Empty);
-        if (string.IsNullOrWhiteSpace(uid) || !uid.StartsWith("guest-", StringComparison.Ordinal))
-        {
-            uid = "guest-" + Guid.NewGuid().ToString("N")[..8];
-        }
-
-        Preferences.Default.Set(KeyMode, (int)AccountMode.Guest);
-        Preferences.Default.Set(KeyUserId, uid);
-        Preferences.Default.Set(KeyDisplayName, "Local Owner");
-        Preferences.Default.Set(KeyEmail, string.Empty);
-        Preferences.Default.Set(KeyVerified, false);
-
-        var activeRoom = Preferences.Default.Get<string?>(KeyActiveRoomId, null);
-        Current = new UserSessionState(AccountMode.Guest, uid, "Local Owner", string.Empty, false, activeRoom, true);
-        SessionChanged?.Invoke(this, Current);
-        return Task.CompletedTask;
     }
 
     public async Task SetCloudSessionAsync(AuthResult auth, string? activeRoomId = null)
@@ -149,7 +140,7 @@ public sealed class MauiSessionService : ISessionService
         var name = string.IsNullOrWhiteSpace(auth.DisplayName) ? "Officer" : auth.DisplayName;
         var email = auth.Email ?? string.Empty;
 
-        Preferences.Default.Set(KeyMode, (int)AccountMode.Cloud);
+        Preferences.Default.Set(KeyMode, 1);
         Preferences.Default.Set(KeyUserId, uid);
         Preferences.Default.Set(KeyDisplayName, name);
         Preferences.Default.Set(KeyEmail, email);
@@ -169,14 +160,43 @@ public sealed class MauiSessionService : ISessionService
             await _secrets.SetAsync(KeyRefreshToken, auth.RefreshToken);
         }
 
+        var conn = Connectivity.Current.NetworkAccess == NetworkAccess.Internet
+            ? ConnectivityState.Online
+            : ConnectivityState.Offline;
+
         Current = new UserSessionState(
-            AccountMode.Cloud,
+            conn,
             uid,
             name,
             email,
             auth.EmailVerified,
             activeRoomId ?? Current.ActiveRoomId,
-            true);
+            true,
+            Current.ActiveOrgId,
+            Current.OrgRole);
+        SessionChanged?.Invoke(this, Current);
+    }
+
+    public void SetConnectivity(ConnectivityState connectivity)
+    {
+        if (Current.Connectivity == connectivity) return;
+        Current = Current with { Connectivity = connectivity };
+        SessionChanged?.Invoke(this, Current);
+    }
+
+    public void SetActiveOrg(string? orgId, OrgRole? role)
+    {
+        if (string.IsNullOrWhiteSpace(orgId))
+        {
+            Preferences.Default.Remove(KeyActiveOrgId);
+            Preferences.Default.Remove(KeyOrgRole);
+        }
+        else
+        {
+            Preferences.Default.Set(KeyActiveOrgId, orgId);
+            if (role.HasValue) Preferences.Default.Set(KeyOrgRole, (int)role.Value);
+        }
+        Current = Current with { ActiveOrgId = orgId, OrgRole = role };
         SessionChanged?.Invoke(this, Current);
     }
 
@@ -218,9 +238,11 @@ public sealed class MauiSessionService : ISessionService
         Preferences.Default.Remove(KeyEmail);
         Preferences.Default.Remove(KeyVerified);
         Preferences.Default.Remove(KeyActiveRoomId);
+        Preferences.Default.Remove(KeyActiveOrgId);
+        Preferences.Default.Remove(KeyOrgRole);
         Preferences.Default.Remove(KeyHasAccessToken);
 
-        Current = new UserSessionState(AccountMode.Guest, string.Empty, "Treasurer", string.Empty, false, null, false);
+        Current = new UserSessionState(ConnectivityState.Online, string.Empty, "Treasurer", string.Empty, false, null, false);
         SessionChanged?.Invoke(this, Current);
     }
 }

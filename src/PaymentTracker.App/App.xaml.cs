@@ -45,7 +45,9 @@ public partial class App : Application
 
         Connectivity.Current.ConnectivityChanged += async (_, e) =>
         {
-            if (e.NetworkAccess == NetworkAccess.Internet)
+            var isOnline = e.NetworkAccess == NetworkAccess.Internet;
+            _session.SetConnectivity(isOnline ? ConnectivityState.Online : ConnectivityState.Offline);
+            if (isOnline)
             {
                 await _syncEngine.SynchronizeAsync(true);
             }
@@ -82,9 +84,9 @@ public partial class App : Application
         Page rootPage;
         if (!_session.Current.IsAuthenticated || string.IsNullOrWhiteSpace(_session.Current.UserId))
         {
-            rootPage = _services.GetRequiredService<WelcomePage>();
+            rootPage = new NavigationPage(_services.GetRequiredService<AuthPage>());
         }
-        else if (_session.Current.Mode == AccountMode.Cloud && _cloudOptions.IsFirebase && !_session.Current.EmailVerified)
+        else if (_cloudOptions.IsFirebase && !_session.Current.EmailVerified)
         {
             rootPage = new NavigationPage(_services.GetRequiredService<EmailVerificationPage>());
         }

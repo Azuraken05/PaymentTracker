@@ -6,6 +6,7 @@
        x:Class="PaymentTracker.App.AppShell"
        FlyoutBehavior="Disabled"
        Shell.TabBarBackgroundColor="{DynamicResource SurfaceContainerColor}"
+       
        Shell.TabBarForegroundColor="{DynamicResource PrimaryColor}"
        Shell.TabBarTitleColor="{DynamicResource PrimaryColor}"
        Shell.TabBarUnselectedColor="{DynamicResource OnSurfaceMutedColor}"

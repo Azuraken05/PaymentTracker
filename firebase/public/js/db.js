@@ -16,29 +16,25 @@ import {
   setDoc,
   getDoc,
   getDocs,
-  collection
+  collection,
+  query,
+  where
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-import { nowTicksPair } from "./crypto.js";
+import { nowTicksPair, sha256Hex, DEFAULT_IDENTITY_POLICY } from "./crypto.js?v=6";
+import { FIREBASE_CONFIG, CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET } from "./env.js?v=8";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyA7T5z5iCBrCYFuWmlO8BLMyPXVzKNcyEs",
-  authDomain: "payment-tracker-qr.firebaseapp.com",
-  projectId: "payment-tracker-qr",
-  storageBucket: "payment-tracker-qr.firebasestorage.app",
-  messagingSenderId: "192740316393",
-  appId: "1:192740316393:web:c7a4dd3e4644b16126cc78"
-};
+export { CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET };
 
-export const CLOUDINARY_CLOUD_NAME = "mwl6kszh";
-export const CLOUDINARY_UPLOAD_PRESET = "payment_proofs_unsigned";
-
-const fbApp = initializeApp(firebaseConfig);
+const fbApp = initializeApp(FIREBASE_CONFIG);
 export const fbAuth = getAuth(fbApp);
 const fbDb = getFirestore(fbApp);
 
 const DB_NAME = "payment_tracker_web_v1";
-const DB_VER = 1;
-const STORES = ["rooms", "sections", "payments", "expenses", "roster", "turnovers", "audits", "secrets"];
+const DB_VER = 2;
+const STORES = [
+  "rooms", "sections", "payments", "expenses", "disbursements", "paymentBatches",
+  "roster", "turnovers", "audits", "changeLogs", "orgSettings", "syncOutbox", "secrets"
+];
 
 let dbPromise = null;
 
@@ -87,6 +83,16 @@ export async function idbPut(storeName, item) {
     const tx = db.transaction(storeName, "readwrite");
     tx.objectStore(storeName).put(item);
     tx.oncomplete = () => resolve(item);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function idbDelete(storeName, id) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readwrite");
+    tx.objectStore(storeName).delete(id);
+    tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
 }
@@ -232,7 +238,9 @@ export async function fetchEntitlementSummary(user) {
     const domain = email.includes("@") ? email.split("@")[1] : "";
     const now = nowTicksPair().num;
 
-    const entSnap = await getDocs(collection(fbDb, "entitlements"));
+    const entSnap = await getDocs(
+      query(collection(fbDb, "entitlements"), where("userId", "==", user.uid))
+    );
     for (const d of entSnap.docs) {
       const data = d.data();
       if ((data.userId === user.uid || (data.userEmail || "").toLowerCase() === email) &&
@@ -290,4 +298,197 @@ export async function uploadProofToCloudinary(blob, roomId) {
   if (!resp.ok) return null;
   const json = await resp.json();
   return json.secure_url || json.url || null;
+}
+
+export const DEFAULT_ORG_CONFIG = {
+  Id: "active_org",
+  OrgId: "default_org",
+  Name: "QR Payment Tracker",
+  Subtitle: "Student Treasury & Ledger",
+  LogoUrl: "/logo.png?v=2",
+  PrimaryColorHex: "#047857",
+  LicenseStatus: "Active",
+  Seats: 250,
+  EmailDomains: "",
+  IdentityPolicy: { ...DEFAULT_IDENTITY_POLICY },
+  Categories: [
+    {
+      Id: "cat_props",
+      Name: "Props",
+      SortOrder: 1,
+      IsActive: true,
+      Items: [
+        { Id: "itm_pompoms", Name: "Pom-poms", DefaultUnitPrice: 120, IsActive: true },
+        { Id: "itm_sticker", Name: "Sticker", DefaultUnitPrice: 25, IsActive: true },
+        { Id: "itm_banner", Name: "Banner", DefaultUnitPrice: 250, IsActive: true }
+      ]
+    },
+    {
+      Id: "cat_shirt",
+      Name: "Division Shirt",
+      SortOrder: 2,
+      IsActive: true,
+      Items: [
+        { Id: "itm_shirt_s", Name: "Division Shirt (S)", DefaultUnitPrice: 350, IsActive: true },
+        { Id: "itm_shirt_m", Name: "Division Shirt (M)", DefaultUnitPrice: 350, IsActive: true },
+        { Id: "itm_shirt_l", Name: "Division Shirt (L)", DefaultUnitPrice: 350, IsActive: true },
+        { Id: "itm_shirt_xl", Name: "Division Shirt (XL)", DefaultUnitPrice: 380, IsActive: true }
+      ]
+    },
+    {
+      Id: "cat_mem",
+      Name: "Membership",
+      SortOrder: 3,
+      IsActive: true,
+      Items: [
+        { Id: "itm_mem_fee", Name: "Org Membership Fee", DefaultUnitPrice: 150, IsActive: true },
+        { Id: "itm_id_lace", Name: "ID Lace", DefaultUnitPrice: 80, IsActive: true }
+      ]
+    }
+  ]
+};
+
+export async function loadOrgConfig(userEmail = "") {
+  let cached = await idbGet("orgSettings", "active_org").catch(() => null);
+  if (navigator.onLine && fbAuth.currentUser) {
+    try {
+      const snap = await getDoc(doc(fbDb, "orgs", "default_org"));
+      if (snap.exists()) {
+        const d = snap.data();
+        const merged = {
+          ...DEFAULT_ORG_CONFIG,
+          ...d,
+          Id: "active_org",
+          OrgId: "default_org",
+          IdentityPolicy: { ...DEFAULT_ORG_CONFIG.IdentityPolicy, ...(d.IdentityPolicy || {}) },
+          Categories: Array.isArray(d.Categories) && d.Categories.length ? d.Categories : DEFAULT_ORG_CONFIG.Categories
+        };
+        await idbPut("orgSettings", merged);
+        return merged;
+      }
+      const dom = userEmail.includes("@") ? userEmail.split("@")[1].toLowerCase() : "";
+      if (dom) {
+        const allOrgs = await getDocs(collection(fbDb, "orgs"));
+        for (const docSnap of allOrgs.docs) {
+          const d = docSnap.data();
+          const domains = String(d.EmailDomains || "").toLowerCase().split(",").map((x) => x.trim()).filter(Boolean);
+          if (domains.includes(dom)) {
+            const merged = {
+              ...DEFAULT_ORG_CONFIG,
+              ...d,
+              Id: "active_org",
+              OrgId: docSnap.id,
+              IdentityPolicy: { ...DEFAULT_ORG_CONFIG.IdentityPolicy, ...(d.IdentityPolicy || {}) },
+              Categories: Array.isArray(d.Categories) && d.Categories.length ? d.Categories : DEFAULT_ORG_CONFIG.Categories
+            };
+            await idbPut("orgSettings", merged);
+            return merged;
+          }
+        }
+      }
+    } catch {
+      // Offline or Firestore unavailable; fall back cleanly
+    }
+  }
+  return cached ? {
+    ...DEFAULT_ORG_CONFIG,
+    ...cached,
+    IdentityPolicy: { ...DEFAULT_ORG_CONFIG.IdentityPolicy, ...(cached.IdentityPolicy || {}) },
+    Categories: Array.isArray(cached.Categories) && cached.Categories.length ? cached.Categories : DEFAULT_ORG_CONFIG.Categories
+  } : { ...DEFAULT_ORG_CONFIG };
+}
+
+export async function appendChangeLog({
+  entityType,
+  entityId,
+  operation,
+  beforeObj = null,
+  afterObj = null,
+  changedFields = [],
+  actorName = "Officer",
+  actorRole = "Owner",
+  roomId = ""
+}) {
+  const existing = await idbGetAll("changeLogs");
+  existing.sort((a, b) => Number(a.Seq || 0) - Number(b.Seq || 0) || Number(a.CreatedAt || 0) - Number(b.CreatedAt || 0));
+  const last = existing[existing.length - 1];
+  const prevHash = last?.RowHash || "GENESIS";
+  const seq = Number(last?.Seq || 0) + 1;
+  const ticks = nowTicksPair();
+  const id = `CHG-${Date.now()}-${Math.random().toString(16).slice(2, 8).toUpperCase()}`;
+  const beforeJson = beforeObj ? JSON.stringify(beforeObj) : "";
+  const afterJson = afterObj ? JSON.stringify(afterObj) : "";
+  const fieldsCsv = Array.isArray(changedFields) ? changedFields.join(",") : String(changedFields || "");
+  const payload = [id, seq, entityType, entityId, operation, beforeJson, afterJson, fieldsCsv, actorName, actorRole, ticks.str, prevHash].join("|");
+  const rowHash = await sha256Hex(payload);
+
+  const row = {
+    Id: id,
+    Seq: seq,
+    RoomId: roomId,
+    EntityType: entityType,
+    EntityId: String(entityId || ""),
+    Operation: operation,
+    BeforeJson: beforeJson,
+    AfterJson: afterJson,
+    ChangedFields: fieldsCsv,
+    ActorName: actorName,
+    ActorRole: String(actorRole || "Owner"),
+    ActorUserId: fbAuth.currentUser?.uid || "",
+    DeviceInfo: navigator.userAgent.slice(0, 80),
+    CreatedAt: ticks.num,
+    _rawCreatedAt: ticks.str,
+    PrevHash: prevHash,
+    RowHash: rowHash
+  };
+
+  await idbPut("changeLogs", row);
+  if (navigator.onLine && fbAuth.currentUser) {
+    try {
+      await setDoc(doc(fbDb, "changeLogs", id), row);
+    } catch {
+      await idbPut("syncOutbox", { Id: id, Store: "changeLogs", Payload: row, CreatedAt: ticks.num });
+    }
+  } else {
+    await idbPut("syncOutbox", { Id: id, Store: "changeLogs", Payload: row, CreatedAt: ticks.num });
+  }
+  return row;
+}
+
+export async function verifyChangeLogChain(logs) {
+  const ordered = [...(logs || [])].sort((a, b) => Number(a.Seq || 0) - Number(b.Seq || 0) || Number(a.CreatedAt || 0) - Number(b.CreatedAt || 0));
+  let expectedPrev = "GENESIS";
+  const brokenIds = [];
+  for (const row of ordered) {
+    if ((row.PrevHash || "") !== expectedPrev) {
+      brokenIds.push(row.Id);
+    } else {
+      const ts = row._rawCreatedAt ? String(row._rawCreatedAt) : String(row.CreatedAt);
+      const payload = [row.Id, row.Seq, row.EntityType, row.EntityId, row.Operation, row.BeforeJson || "", row.AfterJson || "", row.ChangedFields || "", row.ActorName || "", row.ActorRole || "", ts, row.PrevHash || ""].join("|");
+      const expectedHash = await sha256Hex(payload);
+      if (expectedHash !== row.RowHash) {
+        brokenIds.push(row.Id);
+      }
+    }
+    expectedPrev = row.RowHash;
+  }
+  return { valid: brokenIds.length === 0, total: ordered.length, verified: ordered.length - brokenIds.length, brokenIds };
+}
+
+export async function flushSyncOutbox() {
+  const items = await idbGetAll("syncOutbox").catch(() => []);
+  if (!navigator.onLine || !fbAuth.currentUser || !items.length) return items.length;
+  let remaining = items.length;
+  for (const item of items) {
+    try {
+      if (item.Store === "changeLogs") {
+        await setDoc(doc(fbDb, "changeLogs", item.Id), item.Payload);
+      }
+      await idbDelete("syncOutbox", item.Id);
+      remaining--;
+    } catch {
+      // Keep queued if still failing
+    }
+  }
+  return remaining;
 }

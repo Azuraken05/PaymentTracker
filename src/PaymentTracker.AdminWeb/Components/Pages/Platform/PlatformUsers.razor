@@ -1,0 +1,218 @@
+@page "/admin/platform/users"
+@inject ISessionService Session
+@inject AdminOrgCoordinator OrgCoord
+
+@if (!Session.Current.IsPlatformAdmin)
+{
+    <NotAuthorizedPanel Message="403 Forbidden: Global Users directory is restricted to Platform Admins." />
+}
+else
+{
+    <div class="pt-stack">
+        <div class="pt-between">
+            <div>
+                <h1 style="margin:0;">Global User Directory</h1>
+                <div class="small muted">Manage accounts across all domains, assign Co-Admin / Platform Admin roles, suspend, or delete</div>
+            </div>
+            <input class="pt-input" style="max-width:260px;" @bind="search" @bind:event="oninput" placeholder="Search name or email across all domains..." />
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(feedback))
+        {
+            <div class="pt-alert @(feedbackErr ? "err" : "ok")">@feedback</div>
+        }
+
+        <div class="pt-card">
+            <div class="pt-table-wrap">
+                <table class="pt-table">
+                    <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Tier / Org Role</th><th>Actions</th></tr></thead>
+                    <tbody>
+                        @foreach (var u in FilteredUsers)
+                        {
+                            <tr>
+                                <td><strong>@u.FullName</strong><div class="mono small muted">@u.Id</div></td>
+                                <td class="mono small">@u.Email</td>
+                                <td>
+                                    <span class="pt-pill @(u.EmailVerified ? "ok" : "warn")">@(u.EmailVerified ? "Verified" : "Unverified")</span>
+                                    @if (u.IsSuspended) { <span class="pt-pill bad">Suspended</span> }
+                                </td>
+                                <td>
+                                    @if (u.IsPlatformAdmin) { <span class="pt-pill warn">platformadmin</span> }
+                                    @if (!string.IsNullOrWhiteSpace(u.CoAdminOrgId)) { <span class="pt-pill ok">CoAdmin (@u.CoAdminOrgId)</span> }
+                                    @if (!string.IsNullOrWhiteSpace(u.PromoNote)) { <span class="pt-pill">@u.PromoNote</span> }
+                                </td>
+                                <td class="pt-row">
+                                    <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="() => OpenEdit(u)">Edit</button>
+                                    <button type="button" class="pt-btn pt-btn-accent pt-btn-sm" @onclick="() => GrantPromoAsync(u.Email)">+30d Pro</button>
+                                    <button type="button" class="pt-btn pt-btn-danger pt-btn-sm" @onclick="() => OpenDelete(u)">Delete</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    @if (editUser is not null)
+    {
+        <div class="pt-modal-backdrop">
+            <div class="pt-modal-card pt-stack">
+                <h3 style="margin:0;">Edit Platform User</h3>
+                <div class="pt-field">
+                    <label class="pt-field-label">Display Name</label>
+                    <input class="pt-input" @bind="editName" />
+                </div>
+                <div class="pt-field">
+                    <label class="pt-field-label">Email (changing email resets verification status)</label>
+                    <input class="pt-input" @bind="editEmail" />
+                </div>
+                <div class="pt-field">
+                    <label class="pt-field-label">Assign Co-Admin Org</label>
+                    <select class="pt-select" @bind="editCoAdminOrg">
+                        <option value="">None</option>
+                        @foreach (var o in orgs)
+                        {
+                            <option value="@o.Id">@o.Name (@o.Id)</option>
+                        }
+                    </select>
+                </div>
+                <label class="pt-row"><input type="checkbox" @bind="editVerified" /><span>Email Verified</span></label>
+                <label class="pt-row"><input type="checkbox" @bind="editPlatformAdmin" /><span>Grant Platform Admin (platformadmin)</span></label>
+                <label class="pt-row"><input type="checkbox" @bind="editSuspended" /><span>Suspended</span></label>
+                <label class="pt-row"><input type="checkbox" @bind="editForceReset" /><span>Send Password Reset</span></label>
+                <div class="pt-row" style="justify-content:flex-end;">
+                    <button type="button" class="pt-btn pt-btn-secondary" @onclick="() => editUser = null">Cancel</button>
+                    <button type="button" class="pt-btn pt-btn-primary" @onclick="SaveEditAsync">Save Changes</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (deleteUser is not null)
+    {
+        <div class="pt-modal-backdrop">
+            <div class="pt-modal-card pt-stack">
+                <h3 style="margin:0;color:var(--danger);">Delete User Permanently</h3>
+                <p style="margin:0;">
+                    You are about to permanently delete <strong>@deleteUser.FullName</strong> (<span class="mono">@deleteUser.Email</span>).
+                    This removes their global sign-in account, tombstones all organization memberships, revokes sessions, and <strong>cannot be undone</strong>.
+                </p>
+                <div class="pt-field">
+                    <label class="pt-field-label">Type <strong>@deleteUser.Email</strong> to confirm permanent deletion:</label>
+                    <input class="pt-input mono" @bind="deleteConfirmEmail" @bind:event="oninput" placeholder="@deleteUser.Email" />
+                </div>
+                <div class="pt-field">
+                    <label class="pt-field-label">Reason (optional, logged to Change History)</label>
+                    <input class="pt-input" @bind="deleteReason" placeholder="e.g., Duplicate or unauthorized account" />
+                </div>
+                @if (!string.IsNullOrWhiteSpace(deleteErr))
+                {
+                    <div class="pt-alert err">@deleteErr</div>
+                }
+                <div class="pt-between" style="margin-top:8px;">
+                    <div class="pt-row">
+                        <button type="button" class="pt-btn pt-btn-primary" autofocus @onclick="() => deleteUser = null">Cancel</button>
+                        <button type="button" class="pt-btn pt-btn-secondary" @onclick="SuspendInsteadAsync">Suspend Instead (Recoverable)</button>
+                    </div>
+                    <button type="button" class="pt-btn pt-btn-danger"
+                            disabled="@(!string.Equals(deleteConfirmEmail.Trim(), deleteUser.Email, StringComparison.OrdinalIgnoreCase))"
+                            @onclick="ConfirmDeleteAsync">
+                        Delete permanently
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private List<DirectoryUserItem> users = [];
+    private List<Org> orgs = [];
+    private string search = string.Empty;
+    private string feedback = string.Empty;
+    private bool feedbackErr;
+
+    private DirectoryUserItem? editUser;
+    private string editName = string.Empty;
+    private string editEmail = string.Empty;
+    private string editCoAdminOrg = string.Empty;
+    private bool editVerified, editPlatformAdmin, editSuspended, editForceReset;
+
+    private DirectoryUserItem? deleteUser;
+    private string deleteConfirmEmail = string.Empty;
+    private string deleteReason = string.Empty;
+    private string deleteErr = string.Empty;
+
+    private IEnumerable<DirectoryUserItem> FilteredUsers =>
+        users.Where(u => string.IsNullOrWhiteSpace(search)
+            || u.FullName.Contains(search, StringComparison.OrdinalIgnoreCase)
+            || u.Email.Contains(search, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync() => await ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        users = (await OrgCoord.GetGlobalUsersAsync()).ToList();
+        orgs = (await OrgCoord.GetAllOrgsAsync()).ToList();
+    }
+
+    private void OpenEdit(DirectoryUserItem u)
+    {
+        editUser = u;
+        editName = u.FullName;
+        editEmail = u.Email;
+        editVerified = u.EmailVerified;
+        editPlatformAdmin = u.IsPlatformAdmin;
+        editSuspended = u.IsSuspended;
+        editCoAdminOrg = u.CoAdminOrgId ?? string.Empty;
+        editForceReset = false;
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (editUser is null) return;
+        var (ok, err) = await OrgCoord.EditPlatformUserAsync(editUser.Email, editName, editEmail, editVerified, editPlatformAdmin, editSuspended, editCoAdminOrg, editForceReset);
+        feedbackErr = !ok;
+        feedback = ok ? $"Saved user {editEmail}." : (err ?? "Failed.");
+        editUser = null;
+        await ReloadAsync();
+    }
+
+    private void OpenDelete(DirectoryUserItem u)
+    {
+        deleteUser = u;
+        deleteConfirmEmail = string.Empty;
+        deleteReason = string.Empty;
+        deleteErr = string.Empty;
+    }
+
+    private async Task SuspendInsteadAsync()
+    {
+        if (deleteUser is null) return;
+        var (ok, err) = await OrgCoord.EditPlatformUserAsync(deleteUser.Email, deleteUser.FullName, deleteUser.Email, deleteUser.EmailVerified, deleteUser.IsPlatformAdmin, true, deleteUser.CoAdminOrgId, false);
+        feedbackErr = !ok;
+        feedback = ok ? $"Suspended {deleteUser.Email} (recoverable)." : (err ?? "Failed.");
+        deleteUser = null;
+        await ReloadAsync();
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (deleteUser is null) return;
+        var (ok, err) = await OrgCoord.DeletePlatformUserAsync(deleteUser.Email, deleteReason);
+        if (!ok) { deleteErr = err ?? "Delete blocked."; return; }
+        feedbackErr = false;
+        feedback = $"Permanently deleted {deleteUser.Email}.";
+        deleteUser = null;
+        await ReloadAsync();
+    }
+
+    private async Task GrantPromoAsync(string email)
+    {
+        await OrgCoord.GrantPromoAsync(email, 30);
+        feedbackErr = false;
+        feedback = $"Granted 30-day Pro promo to {email}.";
+        await ReloadAsync();
+    }
+}

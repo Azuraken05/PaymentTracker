@@ -1,0 +1,39 @@
+@page "/student"
+@inject ILocalWorkspaceStore Store
+@inject ISessionService Session
+@inject LedgerWorkspaceService Workspace
+
+<div class="pt-stack">
+    <h1 style="margin:0;">Student Self-View (Read-Only)</h1>
+    <div class="small muted">Shows only receipts matching your signed-in name/email (@Session.Current.DisplayName). No officer actions enabled.</div>
+
+    @if (myReceipts.Count == 0)
+    {
+        <div class="pt-card muted">No receipts matched your student identity yet in this room.</div>
+    }
+    else
+    {
+        <div class="pt-grid">
+            @foreach (var p in myReceipts)
+            {
+                <ReceiptTicketView Payment="@p" Room="@room" Items="@itemsByPayment.GetValueOrDefault(p.Id, [])" />
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private Room? room;
+    private List<Payment> myReceipts = [];
+    private Dictionary<string, List<PaymentItem>> itemsByPayment = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        room = await Workspace.EnsureDefaultPersonalRoomAsync();
+        var all = await Store.GetPaymentsByRoomAsync(room.Id);
+        var myName = Session.Current.DisplayName.Trim();
+        myReceipts = all.Where(p => !p.IsDeleted && p.FullName.Contains(myName, StringComparison.OrdinalIgnoreCase)).ToList();
+        var allItems = await Store.GetPaymentItemsByRoomAsync(room.Id);
+        itemsByPayment = allItems.GroupBy(i => i.PaymentId).ToDictionary(g => g.Key, g => g.ToList());
+    }
+}

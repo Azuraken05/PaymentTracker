@@ -1,0 +1,89 @@
+@page "/admin/org/policy"
+@inject ILocalWorkspaceStore Store
+@inject ICloudApi CloudApi
+@inject ISessionService Session
+@inject AdminOrgCoordinator OrgCoord
+
+@if (org is null || !AdminUserGuardRails.CanAccessOrg(Session.Current.IsPlatformAdmin, Session.Current.IsCoAdmin, Session.Current.ActiveOrgId, org.Id))
+{
+    <NotAuthorizedPanel Message="403 Forbidden: Identity Format Policy is scoped to authorized organization admins." />
+}
+else
+{
+<div class="pt-form-wrap pt-stack">
+    <h1 style="margin:0;">Configurable Identity Format Policy</h1>
+    <div class="small muted">Replaces hard-coded formats — all rooms under your org validate IDs against this rule.</div>
+
+    <div class="pt-card pt-stack">
+        <div class="pt-row">
+            <div style="flex:1;"><label class="small muted">Field Label</label><input class="pt-input" @bind="policy.Label" /></div>
+            <div style="flex:1;"><label class="small muted">Prefix (Optional)</label><input class="pt-input mono" @bind="policy.Prefix" /></div>
+        </div>
+        <div class="pt-row">
+            <div style="flex:1;"><label class="small muted">Body Length</label><input class="pt-input mono" type="number" @bind="policy.BodyLength" /></div>
+            <div style="flex:1;">
+                <label class="small muted">Character Set</label>
+                <select class="pt-select" @bind="policy.CharSet">
+                    <option value="@IdentityCharSet.Digits">Digits Only (0-9)</option>
+                    <option value="@IdentityCharSet.Alnum">Alphanumeric (A-Z, 0-9)</option>
+                </select>
+            </div>
+        </div>
+        <div><label class="small muted">Custom Regex Override (Optional)</label><input class="pt-input mono" @bind="policy.Regex" placeholder="e.g. ^STU-\d{5}$" /></div>
+        <div><label class="small muted">Example ID Shown to Collectors</label><input class="pt-input mono" @bind="policy.Example" /></div>
+        <label class="pt-row"><input type="checkbox" @bind="policy.Required" /><span>ID Number Required on Every Receipt</span></label>
+
+        <button class="pt-btn pt-btn-accent" @onclick="SavePolicyAsync">Save &amp; Push Policy</button>
+        @if (!string.IsNullOrWhiteSpace(savedMsg))
+        {
+            <div class="pt-pill ok">@savedMsg</div>
+        }
+    </div>
+
+    <div class="pt-card pt-stack">
+        <strong>Live Interactive Policy Tester</strong>
+        <div class="pt-row">
+            <input class="pt-input mono" style="flex:1;" @bind="testInput" placeholder="Type a test ID here..." />
+            <button class="pt-btn pt-btn-primary" @onclick="RunTest">Test Format</button>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(testResult))
+        {
+            <div class="pt-pill @(testOk ? "ok" : "bad")">@testResult</div>
+        }
+    </div>
+</div>
+}
+
+@code {
+    private Org? org;
+    private IdentityFormatPolicy policy = IdentityFormatPolicy.CreateDefaultSti();
+    private string savedMsg = string.Empty;
+    private string testInput = string.Empty;
+    private string testResult = string.Empty;
+    private bool testOk;
+
+    protected override async Task OnInitializedAsync()
+    {
+        org = await OrgCoord.GetTargetOrgAsync();
+        if (org is null) return;
+        policy = await Store.GetIdentityPolicyAsync(org.Id, null) ?? IdentityFormatPolicy.CreateDefaultSti(org.Id);
+    }
+
+    private async Task SavePolicyAsync()
+    {
+        if (org is null) return;
+        policy.OrgId = org.Id;
+        policy.UpdatedAt = DateTime.UtcNow.Ticks;
+        await Store.UpsertIdentityPolicyAsync(policy);
+        await CloudApi.SaveIdentityPolicyAsync(org.Id, policy);
+        await OrgCoord.LogChangeAsync(org.Id, "IdentityPolicy", org.Id, ChangeOperation.Update, null, new { policy.Label, policy.Prefix, policy.BodyLength }, $"Updated identity format policy ({policy.Label})");
+        savedMsg = "Identity policy saved across organization.";
+    }
+
+    private void RunTest()
+    {
+        var (ok, normalized, err) = PaymentValidationHelper.ValidateAndNormalizeIdentity(testInput, policy);
+        testOk = ok;
+        testResult = ok ? $"Valid -> Normalized: {normalized ?? "(blank allowed)"}" : (err ?? "Invalid ID");
+    }
+}

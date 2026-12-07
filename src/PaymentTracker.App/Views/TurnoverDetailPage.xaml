@@ -3,7 +3,9 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:zxing="clr-namespace:ZXing.Net.Maui.Controls;assembly=ZXing.Net.MAUI.Controls"
              xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
              x:Class="PaymentTracker.App.Views.TurnoverDetailPage"
+             x:DataType="vm:TurnoverDetailViewModel"
              Title="Turnover Slip">
     <Grid>
         <ScrollView>

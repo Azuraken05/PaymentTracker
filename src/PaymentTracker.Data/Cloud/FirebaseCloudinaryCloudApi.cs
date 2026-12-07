@@ -479,19 +479,39 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
 
         try
         {
-            // Check user-level Firestore grants (/entitlements where scope == "User:{uid}")
+            // Check user-level Firestore grants (/entitlements where userId == uid)
+            var queryPayload = new
+            {
+                structuredQuery = new
+                {
+                    from = new[] { new { collectionId = "entitlements" } },
+                    where = new
+                    {
+                        fieldFilter = new
+                        {
+                            field = new { fieldPath = "userId" },
+                            op = "EQUAL",
+                            value = new { stringValue = uid }
+                        }
+                    }
+                }
+            };
             using var entReq = new HttpRequestMessage(
-                HttpMethod.Get,
-                $"https://firestore.googleapis.com/v1/projects/{_options.FirebaseProjectId}/databases/(default)/documents/entitlements");
+                HttpMethod.Post,
+                $"https://firestore.googleapis.com/v1/projects/{_options.FirebaseProjectId}/databases/(default)/documents:runQuery")
+            {
+                Content = JsonContent.Create(queryPayload)
+            };
             entReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             using var entResp = await _http.SendAsync(entReq, ct);
             if (entResp.IsSuccessStatusCode)
             {
                 var root = JsonNode.Parse(await entResp.Content.ReadAsStringAsync(ct));
-                if (root?["documents"] is JsonArray docs)
+                if (root is JsonArray rows)
                 {
-                    foreach (var doc in docs)
+                    foreach (var row in rows)
                     {
+                        var doc = row?["document"];
                         var fields = doc?["fields"];
                         if (fields is null) continue;
                         var userId = ReadStringField(fields, "userId");

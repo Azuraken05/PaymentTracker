@@ -1,0 +1,16 @@
+<span class="material-symbols-rounded" style="@Style">@LigatureName</span>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = "circle";
+    [Parameter] public string Style { get; set; } = string.Empty;
+
+    private string LigatureName => Name switch
+    {
+        "home" or "ledger" or "qr_code_scanner" or "savings" or "history" or "tune" or
+        "admin_panel_settings" or "groups" or "badge" or "category" or "analytics" or
+        "verified" or "warning" or "error" or "add" or "delete" or "logout" or "search" or
+        "cloud_done" or "cloud_off" or "download" or "upload_file" or "fact_check" or
+        "notifications" or "account_balance_wallet" => Name,
+        _ => Name
+    };
+}

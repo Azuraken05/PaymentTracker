@@ -33,31 +33,94 @@
 
                 <Border Style="{DynamicResource LedgerCard}" Padding="18">
                     <VerticalStackLayout Spacing="14">
-                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
-                            <VerticalStackLayout Spacing="6">
-                                <Label Text="First Name" FontFamily="JakartaSemiBold" FontSize="13" />
-                                <Border Style="{DynamicResource InputFieldBorder}">
-                                    <Entry Text="{Binding FirstName}" Placeholder="Juan" />
-                                </Border>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                            <VerticalStackLayout Spacing="2">
+                                <Label Text="Bulk Multi-Player Receipt" FontFamily="JakartaSemiBold" FontSize="14" />
+                                <Label Text="Creates one unique signed receipt &amp; QR per player" Style="{DynamicResource MutedLabel}" FontSize="12" />
                             </VerticalStackLayout>
-                            <VerticalStackLayout Grid.Column="1" Spacing="6">
-                                <Label Text="Last Name" FontFamily="JakartaSemiBold" FontSize="13" />
-                                <Border Style="{DynamicResource InputFieldBorder}">
-                                    <Entry Text="{Binding LastName}" Placeholder="Dela Cruz" />
-                                </Border>
-                            </VerticalStackLayout>
+                            <Switch Grid.Column="1" IsToggled="{Binding IsBulkMode}" />
                         </Grid>
 
-                        <VerticalStackLayout Spacing="6">
-                            <Label Text="Student Number (Optional)" FontFamily="JakartaSemiBold" FontSize="13" />
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                                <Border Style="{DynamicResource InputFieldBorder}" Padding="14,2">
-                                    <Label Text="02000" FontFamily="JetBrainsMonoBold" VerticalTextAlignment="Center" />
+                        <VerticalStackLayout Spacing="12" IsVisible="{Binding IsSingleMode}">
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                                <VerticalStackLayout Spacing="6">
+                                    <Label Text="First Name" FontFamily="JakartaSemiBold" FontSize="13" />
+                                    <Border Style="{DynamicResource InputFieldBorder}">
+                                        <Entry Text="{Binding FirstName}" Placeholder="Juan" />
+                                    </Border>
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Column="1" Spacing="6">
+                                    <Label Text="Last Name" FontFamily="JakartaSemiBold" FontSize="13" />
+                                    <Border Style="{DynamicResource InputFieldBorder}">
+                                        <Entry Text="{Binding LastName}" Placeholder="Dela Cruz" />
+                                    </Border>
+                                </VerticalStackLayout>
+                            </Grid>
+
+                            <VerticalStackLayout Spacing="6">
+                                <Label Text="{Binding IdentityLabel}" FontFamily="JakartaSemiBold" FontSize="13" />
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <Border Style="{DynamicResource InputFieldBorder}" Padding="14,2" IsVisible="{Binding HasIdentityPrefix}">
+                                        <Label Text="{Binding IdentityPrefix}" FontFamily="JetBrainsMonoBold" VerticalTextAlignment="Center" />
+                                    </Border>
+                                    <Border Grid.Column="1" Style="{DynamicResource InputFieldBorder}">
+                                        <Entry Text="{Binding StudentNumberSuffix}" MaxLength="24" Placeholder="{Binding IdentityPlaceholder}" FontFamily="JetBrainsMonoRegular" />
+                                    </Border>
+                                </Grid>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="10" IsVisible="{Binding IsBulkMode}">
+                            <VerticalStackLayout Spacing="6">
+                                <Label Text="Group / Coach Payer Name (Optional)" FontFamily="JakartaSemiBold" FontSize="13" />
+                                <Border Style="{DynamicResource InputFieldBorder}">
+                                    <Entry Text="{Binding BulkPayerName}" Placeholder="e.g., Team Captain" />
+                                </Border>
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Spacing="6">
+                                <Label Text="Players (One per line: FirstName,LastName,IdNo)" FontFamily="JakartaSemiBold" FontSize="13" />
+                                <Border Style="{DynamicResource InputFieldBorder}">
+                                    <Editor Text="{Binding BulkPlayersCsv}" Placeholder="Juan,Dela Cruz,123456" AutoSize="TextChanges" MinimumHeightRequest="84" FontFamily="JetBrainsMonoRegular" />
+                                </Border>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
+
+                        <!-- Line-Item Builder (Multi-Item Receipt) -->
+                        <VerticalStackLayout Spacing="8">
+                            <Label Text="Line Items (Optional Multi-Item Breakdown)" FontFamily="JakartaSemiBold" FontSize="13" />
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                <Border Style="{DynamicResource InputFieldBorder}">
+                                    <Entry Text="{Binding DraftCategoryName}" Placeholder="Category (Props)" />
                                 </Border>
                                 <Border Grid.Column="1" Style="{DynamicResource InputFieldBorder}">
-                                    <Entry Text="{Binding StudentNumberSuffix}" Keyboard="Numeric" MaxLength="11" Placeholder="6 digits (e.g., 123456)" FontFamily="JetBrainsMonoRegular" />
+                                    <Entry Text="{Binding DraftItemName}" Placeholder="Item (Pom-poms)" />
                                 </Border>
                             </Grid>
+                            <Grid ColumnDefinitions="72,*,Auto" ColumnSpacing="8">
+                                <Border Style="{DynamicResource InputFieldBorder}">
+                                    <Entry Text="{Binding DraftItemQtyText}" Keyboard="Numeric" Placeholder="Qty" FontFamily="JetBrainsMonoBold" />
+                                </Border>
+                                <Border Grid.Column="1" Style="{DynamicResource InputFieldBorder}">
+                                    <Entry Text="{Binding DraftItemPriceText}" Keyboard="Numeric" Placeholder="Unit Price ₱" FontFamily="JetBrainsMonoBold" />
+                                </Border>
+                                <Button Grid.Column="2" Text="Add Item" Style="{DynamicResource SecondaryButton}" HeightRequest="44" Command="{Binding AddDraftItemCommand}" />
+                            </Grid>
+
+                            <VerticalStackLayout BindableLayout.ItemsSource="{Binding DraftItems}" IsVisible="{Binding HasDraftItems}" Spacing="6">
+                                <BindableLayout.ItemTemplate>
+                                    <DataTemplate x:DataType="models:PaymentItem">
+                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                            <Label Text="{Binding ItemName, StringFormat='• {0}'}" VerticalTextAlignment="Center" />
+                                            <Label Grid.Column="1" Text="{Binding LineTotal, StringFormat='₱{0:N2}'}" FontFamily="JetBrainsMonoBold" VerticalTextAlignment="Center" />
+                                            <Button Grid.Column="2"
+                                                    Text="Remove"
+                                                    Style="{DynamicResource GhostLinkButton}"
+                                                    Command="{Binding Source={RelativeSource AncestorType={x:Type vm:NewPaymentViewModel}}, Path=RemoveDraftItemCommand}"
+                                                    CommandParameter="{Binding .}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </BindableLayout.ItemTemplate>
+                            </VerticalStackLayout>
                         </VerticalStackLayout>
 
                         <VerticalStackLayout Spacing="6">

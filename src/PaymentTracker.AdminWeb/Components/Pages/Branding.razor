@@ -1,0 +1,54 @@
+@page "/admin/org/branding"
+@inject ILocalWorkspaceStore Store
+@inject ICloudApi CloudApi
+@inject ISessionService Session
+@inject AdminOrgCoordinator OrgCoord
+
+@if (org is null || !AdminUserGuardRails.CanAccessOrg(Session.Current.IsPlatformAdmin, Session.Current.IsCoAdmin, Session.Current.ActiveOrgId, org.Id))
+{
+    <NotAuthorizedPanel Message="403 Forbidden: Organization Branding is scoped to authorized organization admins." />
+}
+else
+{
+<div class="pt-form-wrap pt-stack">
+    <h1 style="margin:0;">Organization Branding</h1>
+    @if (org is not null)
+    {
+        <div class="pt-card pt-stack">
+            <div><label class="small muted">Organization Name</label><input class="pt-input" @bind="org.Name" /></div>
+            <div><label class="small muted">Receipt Subtitle</label><input class="pt-input" @bind="org.Subtitle" /></div>
+            <div><label class="small muted">Allowed Email Domains (CSV)</label><input class="pt-input mono" @bind="org.EmailDomains" /></div>
+            <div><label class="small muted">Primary Brand Color (Hex)</label><input class="pt-input mono" @bind="org.PrimaryColorHex" /></div>
+            <div><label class="small muted">Logo URL</label><input class="pt-input" @bind="org.LogoUrl" placeholder="https://..." /></div>
+            <button class="pt-btn pt-btn-accent" @onclick="SaveAsync">Save Branding</button>
+            @if (!string.IsNullOrWhiteSpace(msg))
+            {
+                <div class="pt-pill ok">@msg</div>
+            }
+        </div>
+
+        <div class="pt-card" style="border-top:5px solid @org.PrimaryColorHex;">
+            <div class="small muted">Live Receipt Header Preview</div>
+            <h3 style="margin:4px 0 0;">@org.Name</h3>
+            <div class="small muted">@org.Subtitle</div>
+        </div>
+    }
+</div>
+}
+
+@code {
+    private Org? org;
+    private string msg = string.Empty;
+
+    protected override async Task OnInitializedAsync() => org = await OrgCoord.GetTargetOrgAsync();
+
+    private async Task SaveAsync()
+    {
+        if (org is null) return;
+        org.UpdatedAt = DateTime.UtcNow.Ticks;
+        await Store.UpsertOrgAsync(org);
+        await CloudApi.CreateOrUpdateOrgAsync(org);
+        await OrgCoord.LogChangeAsync(org.Id, "OrgBranding", org.Id, ChangeOperation.Update, null, new { org.Name, org.Subtitle, org.PrimaryColorHex }, "Updated org branding");
+        msg = "Organization branding saved.";
+    }
+}

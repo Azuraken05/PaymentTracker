@@ -67,4 +67,40 @@ public interface ILocalWorkspaceStore
     Task<IReadOnlyList<Entitlement>> GetEntitlementsAsync();
     Task ReplaceEntitlementsAsync(IEnumerable<Entitlement> entitlements);
     Task UpsertEntitlementAsync(Entitlement entitlement);
+
+    // Revision 2: Orgs, Policies, Catalog, Multi-Item/Batch Payments, Disbursements, ChangeLog & Reconciliation
+    Task<IReadOnlyList<Org>> GetOrgsAsync();
+    Task<Org?> GetOrgAsync(string orgId);
+    Task UpsertOrgAsync(Org org);
+    Task<IReadOnlyList<OrgMember>> GetOrgMembersAsync(string orgId);
+    Task UpsertOrgMemberAsync(OrgMember member);
+
+    Task<IdentityFormatPolicy?> GetIdentityPolicyAsync(string? orgId, string? roomId);
+    Task UpsertIdentityPolicyAsync(IdentityFormatPolicy policy);
+
+    Task<IReadOnlyList<Category>> GetCategoriesAsync(string? orgId, string? roomId);
+    Task UpsertCategoryAsync(Category category);
+    Task<IReadOnlyList<CatalogItem>> GetCatalogItemsAsync(string categoryId);
+    Task<IReadOnlyList<CatalogItem>> GetAllCatalogItemsAsync();
+    Task UpsertCatalogItemAsync(CatalogItem item);
+
+    Task<IReadOnlyList<PaymentItem>> GetPaymentItemsAsync(string paymentId);
+    Task<IReadOnlyList<PaymentItem>> GetPaymentItemsByRoomAsync(string roomId);
+    Task UpsertPaymentItemsAsync(string paymentId, IEnumerable<PaymentItem> items);
+
+    Task<IReadOnlyList<PaymentBatch>> GetPaymentBatchesByRoomAsync(string roomId);
+    Task<PaymentBatch?> GetPaymentBatchAsync(string batchId);
+    Task UpsertPaymentBatchAsync(PaymentBatch batch);
+
+    Task<IReadOnlyList<Disbursement>> GetDisbursementsByRoomAsync(string roomId);
+    Task<IReadOnlyList<Disbursement>> GetDisbursementsBySectionAsync(string sectionId);
+    Task<Disbursement?> GetDisbursementByIdAsync(string disbursementId);
+    Task UpsertDisbursementAsync(Disbursement disbursement);
+
+    Task<IReadOnlyList<ChangeLogEntry>> GetChangeLogsAsync(string? roomId = null, string? orgId = null);
+    Task<string?> GetLatestChangeLogHashAsync();
+    Task AppendChangeLogAsync(ChangeLogEntry entry);
+
+    Task<IReadOnlyList<ReconciliationPeriod>> GetReconciliationsByRoomAsync(string roomId);
+    Task UpsertReconciliationAsync(ReconciliationPeriod period);
 }

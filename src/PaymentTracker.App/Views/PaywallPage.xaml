@@ -3,7 +3,9 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
              xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
              x:Class="PaymentTracker.App.Views.PaywallPage"
+             x:DataType="vm:PaywallViewModel"
              Title="Plans &amp; Upgrades">
     <Grid>
         <ScrollView>

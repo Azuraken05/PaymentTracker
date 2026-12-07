@@ -1,4 +1,4 @@
-import { nowTicksPair, ticksToDateStr } from "./crypto.js";
+import { nowTicksPair, ticksToDateStr } from "./crypto.js?v=6";
 
 let xlsxPromise = null;
 async function getXlsx() {
@@ -10,7 +10,7 @@ async function getXlsx() {
   return xlsxPromise;
 }
 
-export async function exportSectionWorkbook(section, sections, payments, expenses, turnovers, audits) {
+export async function exportSectionWorkbook(section, sections, payments, expenses, turnovers, audits, disbursements = []) {
   const scopeIds = new Set([section.Id]);
   if (!section.ParentSectionId) {
     for (const s of sections) {
@@ -22,6 +22,7 @@ export async function exportSectionWorkbook(section, sections, payments, expense
 
   const pRows = payments.filter((p) => !p.IsDeleted && scopeIds.has(p.SectionId));
   const eRows = expenses.filter((e) => !e.IsDeleted && scopeIds.has(e.SectionId));
+  const dRows = (disbursements || []).filter((d) => !d.IsDeleted && scopeIds.has(d.SectionId));
   const aRows = audits.filter((a) => !a.IsDeleted && (!a.SectionId || scopeIds.has(a.SectionId)));
   const tRows = turnovers.filter((t) => !t.IsDeleted);
 
@@ -66,9 +67,11 @@ export async function exportSectionWorkbook(section, sections, payments, expense
   }));
   const gross = pRows.filter((p) => p.Status !== 2).reduce((s, p) => s + Number(p.Amount || 0), 0);
   const expSum = eRows.filter((e) => e.Status !== 1).reduce((s, e) => s + Number(e.Amount || 0), 0);
+  const disbSum = dRows.filter((d) => d.Status !== 1).reduce((s, d) => s + Number(d.Amount || 0), 0);
   payData.push({ "Receipt No.": "SUMMARY GROSS", "Amount (PHP)": gross });
   payData.push({ "Receipt No.": "SUMMARY EXPENSES", "Amount (PHP)": expSum });
-  payData.push({ "Receipt No.": "NET BALANCE", "Amount (PHP)": gross - expSum });
+  payData.push({ "Receipt No.": "SUMMARY DISBURSEMENTS", "Amount (PHP)": disbSum });
+  payData.push({ "Receipt No.": "NET BALANCE", "Amount (PHP)": gross - expSum - disbSum });
 
   const wsPay = XLSX.utils.json_to_sheet(payData);
   XLSX.utils.book_append_sheet(wb, wsPay, "Payments");
@@ -85,6 +88,19 @@ export async function exportSectionWorkbook(section, sections, payments, expense
     "Date": ticksToDateStr(e.CreatedAt)
   }));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(expData.length ? expData : [{ Info: "No expenses" }]), "Expenses");
+
+  const disbData = dRows.map((d) => ({
+    "Type": d.Type || "Release",
+    "Payee": d.PayeeName || "",
+    "Student ID": d.PayeeStudentIdentity || "",
+    "Reason": d.Reason || "",
+    "Amount (PHP)": Number(d.Amount || 0),
+    "Mode": d.PaymentMode || "Cash",
+    "Status": d.Status === 1 ? "Voided" : "Released",
+    "Recorded By": d.ActorName || "Owner",
+    "Date": ticksToDateStr(d.CreatedAt)
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(disbData.length ? disbData : [{ Info: "No disbursements" }]), "Disbursements");
 
   const trnData = tRows.map((t) => ({
     "Slip No.": String(t.SlipNo || ""),
@@ -111,7 +127,29 @@ export async function exportSectionWorkbook(section, sections, payments, expense
   return fileName;
 }
 
-export function buildPortableBackupJson(room, secret, sections, payments, expenses, roster, turnovers, audits) {
+export function exportChangeLogsCsv(logs) {
+  const lines = ["Seq,Id,Operation,EntityType,EntityId,ChangedFields,Actor,Role,Date,RowHash"];
+  for (const c of logs || []) {
+    const cells = [
+      c.Seq ?? "",
+      c.Id || "",
+      c.Operation || "",
+      c.EntityType || "",
+      c.EntityId || "",
+      c.ChangedFields || "",
+      c.ActorName || "",
+      c.ActorRole || "",
+      ticksToDateStr(c.CreatedAt),
+      c.RowHash || ""
+    ].map((v) => `"${String(v).replace(/"/g, '""')}"`);
+    lines.push(cells.join(","));
+  }
+  const name = `CRUD_Tracker_${Date.now()}.csv`;
+  downloadTextFile(lines.join("\n"), name, "text/csv;charset=utf-8;");
+  return name;
+}
+
+export function buildPortableBackupJson(room, secret, sections, payments, expenses, roster, turnovers, audits, disbursements = []) {
   const stripRaw = (arr) => arr.map((item) => {
     const copy = { ...item };
     const rawCreated = copy._rawCreatedAt;
@@ -123,13 +161,14 @@ export function buildPortableBackupJson(room, secret, sections, payments, expens
   });
 
   const bundle = {
-    BackupVersion: 3,
+    BackupVersion: 4,
     ExportedAt: nowTicksPair().num,
     RoomSigningSecret: secret || "",
     Room: room,
     Sections: sections,
     Payments: stripRaw(payments).map((x) => x.copy),
     Expenses: expenses,
+    Disbursements: disbursements,
     RosterStudents: roster,
     CashTurnovers: turnovers,
     AuditLogs: audits

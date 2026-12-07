@@ -131,7 +131,8 @@ public static class ClientApiEndpoints
                 return Results.Json(new AuthResult(false, null, null, null, false, null, null, "Account suspended by administrator."), statusCode: 403);
             }
 
-            var user = new AuthenticatedUserRecord(id, name, email, verified, isAdmin, isSuspended);
+            var coAdminOrgId = await LookupCoAdminOrgIdAsync(conn, id, email, ct);
+            var user = new AuthenticatedUserRecord(id, name, email, verified, isAdmin, isSuspended, coAdminOrgId);
             var (access, refresh, refreshExp) = jwt.IssueTokens(user);
             await SaveRefreshTokenAsync(conn, id, refresh, refreshExp, DateTime.UtcNow.Ticks, ct);
 
@@ -187,7 +188,8 @@ public static class ClientApiEndpoints
                 await revokeCmd.ExecuteNonQueryAsync(ct);
             }
 
-            var user = new AuthenticatedUserRecord(userId, name, email, verified, isAdmin, isSuspended);
+            var coAdminOrgId = await LookupCoAdminOrgIdAsync(conn, userId, email, ct);
+            var user = new AuthenticatedUserRecord(userId, name, email, verified, isAdmin, isSuspended, coAdminOrgId);
             var (access, newRefresh, refreshExp) = jwt.IssueTokens(user);
             await SaveRefreshTokenAsync(conn, userId, newRefresh, refreshExp, now, ct);
 
@@ -304,6 +306,22 @@ public static class ClientApiEndpoints
         }).RequireAuthorization();
     }
 
+    private static async Task<string?> LookupCoAdminOrgIdAsync(SqliteConnection conn, string userId, string email, CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT OrgId FROM OrgMembers
+            WHERE IsDeleted = 0 AND IsSuspended = 0 AND Role = $coAdminRole
+              AND (UserId = $uid OR LOWER(UserEmail) = LOWER($email))
+            ORDER BY CreatedAt ASC LIMIT 1;
+            """;
+        cmd.Parameters.AddWithValue("$coAdminRole", (int)OrgRole.CoAdmin);
+        cmd.Parameters.AddWithValue("$uid", userId);
+        cmd.Parameters.AddWithValue("$email", email.Trim().ToLowerInvariant());
+        var res = await cmd.ExecuteScalarAsync(ct) as string;
+        return string.IsNullOrWhiteSpace(res) ? null : res;
+    }
+
     private static void MapRoomEndpoints(WebApplication app)
     {
         app.MapGet("/rooms", async (ClaimsPrincipal user, ServerDatabase db, CancellationToken ct) =>
@@ -365,7 +383,7 @@ public static class ClientApiEndpoints
             countCmd.Parameters.AddWithValue("$uid", uid);
             var activeCount = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct));
 
-            var gateResult = gate.Check(Feature.CreateCloudRoom, AccountMode.Cloud, entitlements, currentCount: activeCount);
+            var gateResult = gate.Check(Feature.CreateCloudRoom, entitlements, currentCount: activeCount);
             if (!gateResult.IsAllowed)
             {
                 return Results.Json(
@@ -618,7 +636,7 @@ public static class ClientApiEndpoints
                 var ownerEntitlements = await billing.GetEffectiveEntitlementsForUserAsync(room.OwnerUserId, string.Empty, ct);
                 var joinerEntitlements = await billing.GetEffectiveEntitlementsForUserAsync(uid, email, ct);
                 var combined = ownerEntitlements.Concat(joinerEntitlements).ToList();
-                var memberGate = gate.Check(Feature.InviteMember, AccountMode.Cloud, combined, room, currentCount: memberCount);
+                var memberGate = gate.Check(Feature.InviteMember, combined, room, currentCount: memberCount);
                 if (!memberGate.IsAllowed)
                 {
                     return Results.Json(new CloudRoomJoinResult(false, null, null, null, memberGate.Message), statusCode: 403);

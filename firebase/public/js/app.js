@@ -2,8 +2,10 @@ import {
   buildStudentIdentityKey,
   computePaymentSignature,
   computeTurnoverSignature,
+  DEFAULT_IDENTITY_POLICY,
   downloadReceiptPng,
   formatPhp,
+  generateBatchReceiptNo,
   generateReceiptNo,
   generateRoomKey,
   generateTurnoverSlipNo,
@@ -14,12 +16,14 @@ import {
   randomHex,
   renderQrToCanvas,
   ticksToDateStr,
-  validateStudentNumber,
+  validateIdentity,
   verifyPaymentSignature,
   verifyTurnoverSignature
-} from "./crypto.js?v=3";
+} from "./crypto.js?v=6";
 import {
+  appendChangeLog,
   compressImageFile,
+  DEFAULT_ORG_CONFIG,
   fetchEntitlementSummary,
   firebaseForgotPassword,
   firebaseLogin,
@@ -27,20 +31,24 @@ import {
   firebaseRegister,
   firebaseResendVerification,
   firebaseSignOut,
+  flushSyncOutbox,
   getSecret,
   idbGetAll,
   idbPut,
   idbPutMany,
+  loadOrgConfig,
   onFirebaseAuthChange,
   setSecret,
-  uploadProofToCloudinary
-} from "./db.js?v=3";
+  uploadProofToCloudinary,
+  verifyChangeLogChain
+} from "./db.js?v=6";
 import {
   buildPortableBackupJson,
   downloadTextFile,
+  exportChangeLogsCsv,
   exportSectionWorkbook,
   parsePortableBackupJson
-} from "./export.js?v=3";
+} from "./export.js?v=6";
 
 const PALETTES = [
   { id: "navy", name: "Ledger Navy", desc: "Slate navy with emerald accents", light: { surface: "#f8fafc", container: "#ffffff", on: "#0f172a", muted: "#475569", primary: "#0f172a", onPrimary: "#ffffff", accent: "#047857", onAccent: "#ffffff", outline: "#cbd5e1", hero: "#0f172a" }, dark: { surface: "#0b1120", container: "#131c31", on: "#f1f5f9", muted: "#94a3b8", primary: "#10b981", onPrimary: "#022c22", accent: "#10b981", onAccent: "#022c22", outline: "#24324b", hero: "#172542" } },
@@ -55,22 +63,28 @@ const DENOMINATIONS = [1000, 500, 200, 100, 50, 20, 10, 5, 1];
 const EXPENSE_CATEGORIES = ["Supplies", "Printing", "Food & Drinks", "Transportation", "Venue/Equipment", "Other"];
 
 const state = {
-  mode: localStorage.getItem("pt_web_mode") || null, // "guest" | "cloud" | null
+  mode: localStorage.getItem("pt_web_mode") || null,
   user: null,
-  entitlement: { label: "Guest (Local)", isPro: false },
+  entitlement: { label: "Verified Account", isPro: false },
+  orgConfig: { ...DEFAULT_ORG_CONFIG },
   nav: "home",
   activeRoomId: localStorage.getItem("pt_web_room_id") || null,
   activeSectionId: null,
   folderTab: "payments",
   statusFilter: "All",
+  unpaidOnly: false,
   searchText: "",
   auditCategory: "All",
   auditSearch: "",
+  trackerOpFilter: "All",
+  trackerEntityFilter: "All",
+  trackerSearch: "",
+  lastChainResult: null,
+  studentLookupId: "",
   use24h: localStorage.getItem("pt_web_24h") === "1",
-  guestBannerDismissed: localStorage.getItem("pt_web_guest_banner") === "1",
   theme: JSON.parse(localStorage.getItem("pt_web_theme") || '{"palette":"navy","mode":"light","amoled":false}'),
   denoms: Object.fromEntries(DENOMINATIONS.map((d) => [d, 0])),
-  cash: { rooms: [], sections: [], payments: [], expenses: [], roster: [], turnovers: [], audits: [] },
+  cash: { rooms: [], sections: [], payments: [], expenses: [], disbursements: [], paymentBatches: [], roster: [], turnovers: [], audits: [], changeLogs: [], syncOutbox: [] },
   authIsSignup: false,
   scannerStream: null,
   scannerRaf: null
@@ -78,6 +92,7 @@ const state = {
 
 let clockInterval = null;
 let deferredInstallPrompt = null;
+let authInProgress = false;
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -121,25 +136,66 @@ function applyTheme() {
 applyTheme();
 
 async function reloadData() {
-  const [rooms, sections, payments, expenses, roster, turnovers, audits] = await Promise.all([
+  const [rooms, sections, payments, expenses, disbursements, paymentBatches, roster, turnovers, audits, changeLogs, syncOutbox] = await Promise.all([
     idbGetAll("rooms"),
     idbGetAll("sections"),
     idbGetAll("payments"),
     idbGetAll("expenses"),
+    idbGetAll("disbursements").catch(() => []),
+    idbGetAll("paymentBatches").catch(() => []),
     idbGetAll("roster"),
     idbGetAll("turnovers"),
-    idbGetAll("audits")
+    idbGetAll("audits"),
+    idbGetAll("changeLogs").catch(() => []),
+    idbGetAll("syncOutbox").catch(() => [])
   ]);
   state.cash = {
     rooms: rooms.filter((r) => !r.IsDeleted),
     sections: sections.filter((s) => !s.IsDeleted),
     payments: payments.filter((p) => !p.IsDeleted),
     expenses: expenses.filter((e) => !e.IsDeleted),
+    disbursements: disbursements.filter((d) => !d.IsDeleted),
+    paymentBatches: paymentBatches.filter((b) => !b.IsDeleted),
     roster: roster.filter((r) => !r.IsDeleted),
     turnovers: turnovers.filter((t) => !t.IsDeleted),
-    audits: audits.filter((a) => !a.IsDeleted).sort((a, b) => Number(b.CreatedAt) - Number(a.CreatedAt))
+    audits: audits.filter((a) => !a.IsDeleted).sort((a, b) => Number(b.CreatedAt) - Number(a.CreatedAt)),
+    changeLogs: changeLogs.sort((a, b) => Number(b.CreatedAt || 0) - Number(a.CreatedAt || 0) || Number(b.Seq || 0) - Number(a.Seq || 0)),
+    syncOutbox
   };
+  updateSyncChip();
 }
+
+function updateSyncChip(syncing = false) {
+  const chip = document.getElementById("sync-status-chip");
+  if (!chip) return;
+  const pending = state.cash.syncOutbox?.length || 0;
+  if (syncing) {
+    chip.className = "sync-chip online";
+    chip.textContent = "Syncing...";
+    return;
+  }
+  if (!navigator.onLine) {
+    chip.className = "sync-chip offline";
+    chip.textContent = pending ? `Offline · ${pending} pending` : "Offline · Cached";
+  } else {
+    chip.className = "sync-chip online";
+    chip.textContent = pending ? `Online · ${pending} pending` : "Online · Synced";
+  }
+}
+
+function applyOrgBranding() {
+  const titleEl = document.getElementById("sidebar-brand-title");
+  const logoEl = document.getElementById("sidebar-brand-logo");
+  if (titleEl && state.orgConfig?.Name) titleEl.textContent = state.orgConfig.Name;
+  if (logoEl && state.orgConfig?.LogoUrl) logoEl.src = state.orgConfig.LogoUrl;
+}
+
+window.addEventListener("online", async () => {
+  updateSyncChip(true);
+  await flushSyncOutbox().catch(() => {});
+  await reloadData();
+});
+window.addEventListener("offline", () => updateSyncChip(false));
 
 function activeRoom() {
   const r = state.cash.rooms.find((x) => x.Id === state.activeRoomId) || state.cash.rooms[0] || null;
@@ -232,13 +288,16 @@ function getEnabledModes(room) {
     .split(",").map((s) => s.trim()).filter(Boolean);
 }
 
-function calcFolderFinancials(section, allSections, roomPayments, roomExpenses) {
+function calcFolderFinancials(section, allSections, roomPayments, roomExpenses, roomDisbursements = []) {
   const directGross = roomPayments
     .filter((p) => p.SectionId === section.Id && p.Status !== 2)
     .reduce((s, p) => s + Number(p.Amount || 0), 0);
   const directExp = roomExpenses
     .filter((e) => e.SectionId === section.Id && e.Status !== 1)
     .reduce((s, e) => s + Number(e.Amount || 0), 0);
+  const directDisb = (roomDisbursements || [])
+    .filter((d) => d.SectionId === section.Id && d.Status !== 1)
+    .reduce((s, d) => s + Number(d.Amount || 0), 0);
 
   let mergedGross = 0;
   let mergedCount = 0;
@@ -253,17 +312,20 @@ function calcFolderFinancials(section, allSections, roomPayments, roomExpenses) 
     }
   }
   const gross = directGross + mergedGross;
-  return { gross, expenses: directExp, net: gross - directExp, mergedGross, mergedCount };
+  return { gross, expenses: directExp, disbursements: directDisb, net: gross - directExp - directDisb, mergedGross, mergedCount };
 }
 
 function calcRoomCashOnHand(roomId) {
   const cashIn = state.cash.payments
     .filter((p) => p.RoomId === roomId && p.Status !== 2 && p.PaymentMode.toLowerCase() === "cash")
     .reduce((s, p) => s + Number(p.Amount || 0), 0);
-  const cashOut = state.cash.expenses
+  const cashOutExp = state.cash.expenses
     .filter((e) => e.RoomId === roomId && e.Status !== 1 && e.PaidFromCash)
     .reduce((s, e) => s + Number(e.Amount || 0), 0);
-  return cashIn - cashOut;
+  const cashOutDisb = (state.cash.disbursements || [])
+    .filter((d) => d.RoomId === roomId && d.Status !== 1 && String(d.PaymentMode || "Cash").toLowerCase() === "cash")
+    .reduce((s, d) => s + Number(d.Amount || 0), 0);
+  return cashIn - cashOutExp - cashOutDisb;
 }
 
 /* ---------- Modal Helpers ---------- */
@@ -309,20 +371,18 @@ async function enterShell() {
   document.getElementById("welcome-view").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
   const firstName = state.user?.displayName?.split(" ")[0] || "";
+  state.orgConfig = await loadOrgConfig(state.user?.email || "");
+  applyOrgBranding();
+  await flushSyncOutbox().catch(() => {});
   await ensureDefaultWorkspace(firstName);
   if (state.mode === "cloud" && state.user) {
     state.entitlement = await fetchEntitlementSummary(state.user);
   } else {
-    state.entitlement = { label: "Guest (Local)", isPro: false };
+    state.entitlement = { label: "Verified Account", isPro: false };
   }
+  updateSyncChip();
   renderView();
 }
-
-document.getElementById("btn-guest").addEventListener("click", async () => {
-  state.mode = "guest";
-  localStorage.setItem("pt_web_mode", "guest");
-  await enterShell();
-});
 
 document.getElementById("btn-go-auth").addEventListener("click", () => {
   setAuthTab(false);
@@ -384,6 +444,7 @@ document.getElementById("auth-form").addEventListener("submit", async (e) => {
 
   submitBtn.disabled = true;
   submitBtn.textContent = state.authIsSignup ? "Creating account..." : "Signing in...";
+  authInProgress = true;
 
   try {
     if (state.authIsSignup) {
@@ -415,6 +476,7 @@ document.getElementById("auth-form").addEventListener("submit", async (e) => {
     errEl.textContent = err.message || "Authentication failed.";
     errEl.classList.remove("hidden");
   } finally {
+    authInProgress = false;
     submitBtn.disabled = false;
     submitBtn.textContent = state.authIsSignup ? "Create Free Account" : "Sign In";
   }
@@ -455,6 +517,7 @@ document.getElementById("btn-signout-side").addEventListener("click", async () =
 });
 
 onFirebaseAuthChange(async (fbUser) => {
+  if (authInProgress) return;
   if (state.mode === "cloud" && fbUser) {
     state.user = fbUser;
     const isVerified = await firebaseRefreshVerified().catch(() => fbUser.emailVerified);
@@ -468,9 +531,9 @@ onFirebaseAuthChange(async (fbUser) => {
     state.user = null;
     localStorage.removeItem("pt_web_mode");
     showWelcome();
-  } else if (state.mode === "guest") {
-    await enterShell();
   } else {
+    state.mode = null;
+    localStorage.removeItem("pt_web_mode");
     showWelcome();
   }
 });
@@ -508,6 +571,8 @@ function renderView() {
   }
   else if (state.nav === "scan") renderScan(main, room);
   else if (state.nav === "cash") renderCashCount(main, room);
+  else if (state.nav === "tracker") renderTracker(main, room);
+  else if (state.nav === "student") renderStudentView(main, room);
   else if (state.nav === "activity") renderActivity(main, room);
   else if (state.nav === "me") renderSettings(main, room);
 }
@@ -534,10 +599,31 @@ function renderHome(main, room) {
   const greet = hr < 12 ? "Good Morning" : hr < 18 ? "Good Afternoon" : "Good Evening";
   const roomSecs = state.cash.sections.filter((s) => s.RoomId === room?.Id);
   const roomPays = state.cash.payments.filter((p) => p.RoomId === room?.Id);
+  const roomExps = state.cash.expenses.filter((e) => e.RoomId === room?.Id);
+  const roomDisbs = state.cash.disbursements.filter((d) => d.RoomId === room?.Id);
   const mainFolders = roomSecs.filter((s) => !s.ParentSectionId);
-  const todayCount = roomPays.filter((p) => isSameLocalDay(p.CreatedAt)).length;
+  const todayCount = roomPays.filter((p) => p.Status !== 2 && isSameLocalDay(p.CreatedAt)).length;
+  const grossCollected = roomPays.filter((p) => p.Status !== 2).reduce((s, p) => s + Number(p.Amount || 0), 0);
+  const totalExpenses = roomExps.filter((e) => e.Status !== 1).reduce((s, e) => s + Number(e.Amount || 0), 0);
+  const totalDisb = roomDisbs.filter((d) => d.Status !== 1).reduce((s, d) => s + Number(d.Amount || 0), 0);
+  const netBalance = grossCollected - totalExpenses - totalDisb;
   const cashOnHand = room ? calcRoomCashOnHand(room.Id) : 0;
   const cloudCount = roomPays.filter((p) => p.RemoteProofUrl && p.RemoteProofUrl.startsWith("http")).length;
+
+  const catTotals = new Map();
+  for (const p of roomPays.filter((x) => x.Status !== 2)) {
+    if (Array.isArray(p.Items) && p.Items.length > 0) {
+      for (const it of p.Items) {
+        const key = it.CategoryName || it.ItemName || "General";
+        catTotals.set(key, (catTotals.get(key) || 0) + Number(it.LineTotal || 0));
+      }
+    } else {
+      const key = p.Purpose || "General";
+      catTotals.set(key, (catTotals.get(key) || 0) + Number(p.Amount || 0));
+    }
+  }
+  const topCats = [...catTotals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const maxFlow = Math.max(1, grossCollected, totalExpenses + totalDisb);
 
   main.innerHTML = `
     <div class="topbar">
@@ -547,16 +633,10 @@ function renderHome(main, room) {
         <span class="material-symbols-rounded">expand_more</span>
       </button>
       <div class="row-gap">
-        <span class="pill">${state.mode === "cloud" ? `Firebase · ${esc(state.user?.email || "Cloud")}` : "Guest · Offline Browser"}</span>
+        <span class="pill">Firebase · ${esc(state.user?.email || "Verified")}</span>
         <span class="pill ok">${esc(state.entitlement.label)}</span>
       </div>
     </div>
-
-    ${state.mode === "guest" && !state.guestBannerDismissed ? `
-      <div class="info-banner" style="margin-bottom:16px;">
-        <span>Guest mode stores receipts locally in this browser. Sign in with Firebase or export JSON backups regularly.</span>
-        <button type="button" class="btn btn-sm btn-secondary" id="dismiss-guest-banner">Dismiss</button>
-      </div>` : ""}
 
     <div class="hero-card">
       <div class="row-between">
@@ -570,22 +650,42 @@ function renderHome(main, room) {
       </div>
       <div class="row-between">
         <span class="small" id="hero-clock-date" style="opacity:0.85;"></span>
-        <span class="pill hero">${state.mode === "cloud" ? "Firebase Auth · Cloudinary Proofs" : "Local IndexedDB Storage"}</span>
+        <span class="pill hero">${esc(state.orgConfig?.Name || "QR Payment Tracker")} · Offline-First</span>
       </div>
     </div>
 
     <div class="quick-actions">
       <div class="card qa-card" id="qa-pay"><span class="material-symbols-rounded" style="color:var(--accent);font-size:26px;">payments</span><span>New Payment</span></div>
+      <div class="card qa-card" id="qa-disb"><span class="material-symbols-rounded" style="color:var(--danger);font-size:26px;">outbound</span><span>Release Cash</span></div>
       <div class="card qa-card" id="qa-scan"><span class="material-symbols-rounded" style="color:var(--primary);font-size:26px;">qr_code_scanner</span><span>Verify QR</span></div>
       <div class="card qa-card" id="qa-exp"><span class="material-symbols-rounded" style="color:var(--warning);font-size:26px;">trending_down</span><span>Add Expense</span></div>
       <div class="card qa-card" id="qa-cash"><span class="material-symbols-rounded" style="color:var(--success);font-size:26px;">savings</span><span>Cash Count</span></div>
-      <div class="card qa-card" id="qa-backup"><span class="material-symbols-rounded" style="color:var(--primary);font-size:26px;">download</span><span>Backup JSON</span></div>
+      <div class="card qa-card" id="qa-tracker"><span class="material-symbols-rounded" style="color:var(--primary);font-size:26px;">fact_check</span><span>CRUD Tracker</span></div>
     </div>
 
     <div class="stats-strip">
-      <div class="card"><div class="stat-label">Today's Receipts</div><div class="stat-val mono">${todayCount}</div></div>
-      <div class="card"><div class="stat-label">Cash On Hand</div><div class="stat-val mono">${formatPhp(cashOnHand)}</div></div>
-      <div class="card"><div class="stat-label">Cloudinary Proofs</div><div class="stat-val mono">${cloudCount} uploaded</div></div>
+      <div class="card"><div class="stat-label">Gross Collected</div><div class="stat-val mono">${formatPhp(grossCollected)}</div><div class="muted small">${todayCount} receipt(s) today</div></div>
+      <div class="card"><div class="stat-label">Expenses + Releases</div><div class="stat-val mono">${formatPhp(totalExpenses + totalDisb)}</div><div class="muted small">Exp ${formatPhp(totalExpenses)} · Out ${formatPhp(totalDisb)}</div></div>
+      <div class="card"><div class="stat-label">Net Fund Balance</div><div class="stat-val mono" style="color:var(--accent);">${formatPhp(netBalance)}</div><div class="muted small">Cash on hand ${formatPhp(cashOnHand)}</div></div>
+      <div class="card"><div class="stat-label">Cloud Proofs</div><div class="stat-val mono">${cloudCount}</div><div class="muted small">Cloudinary verified</div></div>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:20px;align-items:start;">
+      <div class="card stack">
+        <div class="row-between"><strong>Cash-In vs Cash-Out</strong><span class="muted small">Net = Gross - Expenses - Releases</span></div>
+        <div class="bar-chart">
+          <div class="bar-row"><span>Cash In</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((grossCollected / maxFlow) * 100)}%;"></div></div><strong class="mono" style="text-align:right;">${formatPhp(grossCollected)}</strong></div>
+          <div class="bar-row"><span>Expenses</span><div class="bar-track"><div class="bar-fill out" style="width:${Math.round((totalExpenses / maxFlow) * 100)}%;"></div></div><strong class="mono" style="text-align:right;">${formatPhp(totalExpenses)}</strong></div>
+          <div class="bar-row"><span>Disbursements</span><div class="bar-track"><div class="bar-fill out" style="width:${Math.round((totalDisb / maxFlow) * 100)}%;"></div></div><strong class="mono" style="text-align:right;">${formatPhp(totalDisb)}</strong></div>
+        </div>
+      </div>
+
+      <div class="card stack">
+        <div class="row-between"><strong>Top Categories &amp; Purposes</strong><span class="muted small">${esc(state.orgConfig?.IdentityPolicy?.Label || "Student No.")} Policy Active</span></div>
+        ${topCats.length ? `<div class="bar-chart">
+          ${topCats.map(([label, val]) => `<div class="bar-row"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(label)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((val / Math.max(1, topCats[0][1])) * 100)}%;"></div></div><strong class="mono" style="text-align:right;">${formatPhp(val)}</strong></div>`).join("")}
+        </div>` : `<div class="muted small">Record multi-item or single receipts to see category breakdowns.</div>`}
+      </div>
     </div>
 
     <div class="row-between" style="margin-bottom:12px;">
@@ -620,20 +720,19 @@ function renderHome(main, room) {
     localStorage.setItem("pt_web_24h", state.use24h ? "1" : "0");
     updateClockDom();
   });
-  document.getElementById("dismiss-guest-banner")?.addEventListener("click", () => {
-    state.guestBannerDismissed = true;
-    localStorage.setItem("pt_web_guest_banner", "1");
-    renderView();
-  });
   document.getElementById("home-room-btn")?.addEventListener("click", () => openRoomSwitcherModal());
   document.getElementById("home-new-folder")?.addEventListener("click", () => openFolderModal(room.Id, null));
   document.getElementById("qa-scan")?.addEventListener("click", () => goNav("scan"));
   document.getElementById("qa-cash")?.addEventListener("click", () => goNav("cash"));
-  document.getElementById("qa-backup")?.addEventListener("click", () => exportRoomBackup(room));
+  document.getElementById("qa-tracker")?.addEventListener("click", () => goNav("tracker"));
   document.getElementById("qa-pay")?.addEventListener("click", () => {
     if (roomSecs.length === 0) openFolderModal(room.Id, null);
     else if (roomSecs.length === 1) openPaymentModal(room, roomSecs[0]);
     else goNav("ledger");
+  });
+  document.getElementById("qa-disb")?.addEventListener("click", () => {
+    if (roomSecs.length === 0) openFolderModal(room.Id, null);
+    else openDisbursementModal(room, roomSecs[0]);
   });
   document.getElementById("qa-exp")?.addEventListener("click", () => {
     if (roomSecs.length === 0) openFolderModal(room.Id, null);
@@ -665,7 +764,7 @@ function renderLedger(main, room) {
 
     <div class="folders-grid">
       ${filtered.map((sec) => {
-        const fin = calcFolderFinancials(sec, state.cash.sections.filter((s) => s.RoomId === room.Id), state.cash.payments.filter((p) => p.RoomId === room.Id), state.cash.expenses.filter((e) => e.RoomId === room.Id));
+        const fin = calcFolderFinancials(sec, state.cash.sections.filter((s) => s.RoomId === room.Id), state.cash.payments.filter((p) => p.RoomId === room.Id), state.cash.expenses.filter((e) => e.RoomId === room.Id), state.cash.disbursements.filter((d) => d.RoomId === room.Id));
         return `
           <div class="card folder-card" data-sec="${sec.Id}">
             <span class="material-symbols-rounded" style="font-size:32px;color:var(--primary);">folder</span>
@@ -699,32 +798,51 @@ function renderFolderDetail(main, room, sectionId) {
   const roomSecs = state.cash.sections.filter((s) => s.RoomId === room.Id);
   const roomPays = state.cash.payments.filter((p) => p.RoomId === room.Id);
   const roomExps = state.cash.expenses.filter((e) => e.RoomId === room.Id);
-  const fin = calcFolderFinancials(sec, roomSecs, roomPays, roomExps);
+  const roomDisbs = state.cash.disbursements.filter((d) => d.RoomId === room.Id);
+  const fin = calcFolderFinancials(sec, roomSecs, roomPays, roomExps, roomDisbs);
 
   const parent = sec.ParentSectionId ? roomSecs.find((s) => s.Id === sec.ParentSectionId) : null;
   const subfolders = !sec.ParentSectionId ? roomSecs.filter((s) => s.ParentSectionId === sec.Id) : [];
 
   const secPays = roomPays.filter((p) => p.SectionId === sec.Id).sort((a, b) => Number(b.CreatedAt) - Number(a.CreatedAt));
   const secExps = roomExps.filter((e) => e.SectionId === sec.Id).sort((a, b) => Number(b.CreatedAt) - Number(a.CreatedAt));
+  const secDisbs = roomDisbs.filter((d) => d.SectionId === sec.Id).sort((a, b) => Number(b.CreatedAt) - Number(a.CreatedAt));
   const secRoster = state.cash.roster.filter((r) => r.SectionId === sec.Id).sort((a, b) => (a.LastName || "").localeCompare(b.LastName || ""));
+  const idLabel = state.orgConfig?.IdentityPolicy?.Label || "Student No.";
 
   const q = state.searchText.trim().toLowerCase();
   const filteredPays = secPays.filter((p) => {
     const stName = p.Status === 2 ? "Voided" : p.Status === 1 ? "Partial" : "Paid";
     if (state.statusFilter !== "All" && stName !== state.statusFilter) return false;
-    return !q || `${p.FirstName} ${p.LastName}`.toLowerCase().includes(q) || (p.ReceiptNo || "").toLowerCase().includes(q) || (p.StudentNumber || "").includes(q);
+    return !q || `${p.FirstName} ${p.LastName}`.toLowerCase().includes(q) || (p.ReceiptNo || "").toLowerCase().includes(q) || (p.StudentNumber || "").toLowerCase().includes(q) || (p.Purpose || "").toLowerCase().includes(q);
   });
 
+  const targetFee = Number(sec.TargetFeeAmount || 0);
   const rosterStatus = secRoster.map((st) => {
-    const match = findDuplicatePayment(secPays, sec.Id, st.StudentNumber, st.FirstName, st.LastName, "", sec.TargetFeeAmount);
-    const status = !match.hasDuplicate ? "Unpaid" : (match.isPartial ? "Partial" : "Paid");
-    return { st, status };
-  });
+    const paidSum = secPays
+      .filter((p) => p.Status !== 2 && (
+        (st.StudentNumber && p.StudentNumber && st.StudentNumber === p.StudentNumber) ||
+        (`${p.FirstName} ${p.LastName}`.trim().toLowerCase() === `${st.FirstName} ${st.LastName}`.trim().toLowerCase())
+      ))
+      .reduce((s, p) => s + Number(p.Amount || 0), 0);
+    const hasAny = paidSum > 0;
+    const balance = targetFee > 0 ? Math.max(0, targetFee - paidSum) : 0;
+    const status = !hasAny ? "Unpaid" : (targetFee > 0 && balance > 0 ? "Partial" : "Paid");
+    return { st, status, paidSum, balance };
+  }).filter((row) => !state.unpaidOnly || row.status !== "Paid");
 
-  const targetExpected = Math.max(1, secRoster.length * Number(sec.TargetFeeAmount || 0));
-  const targetPct = Number(sec.TargetFeeAmount) > 0 && secRoster.length > 0
+  const targetExpected = Math.max(1, secRoster.length * targetFee);
+  const targetPct = targetFee > 0 && secRoster.length > 0
     ? Math.min(100, Math.round((fin.gross / targetExpected) * 100))
     : 0;
+
+  const fabLabel = state.folderTab === "expenses"
+    ? "Add Expense"
+    : state.folderTab === "disbursements"
+      ? "Release Cash"
+      : state.folderTab === "roster"
+        ? "Add Student"
+        : "New Payment";
 
   main.innerHTML = `
     <div class="topbar">
@@ -738,8 +856,9 @@ function renderFolderDetail(main, room, sectionId) {
         </div>
       </div>
       <div class="row-gap">
+        <button type="button" class="btn btn-secondary" id="btn-period-close"><span class="material-symbols-rounded">rule</span><span>Period Close</span></button>
         <button type="button" class="btn btn-secondary" id="btn-export-xlsx"><span class="material-symbols-rounded">table_view</span><span>Export Excel</span></button>
-        ${!room.IsArchived ? `<button type="button" class="btn btn-accent" id="btn-folder-fab"><span class="material-symbols-rounded">add</span><span>${state.folderTab === "expenses" ? "Add Expense" : state.folderTab === "roster" ? "Add Student" : "New Payment"}</span></button>` : ""}
+        ${!room.IsArchived ? `<button type="button" class="btn btn-accent" id="btn-folder-fab"><span class="material-symbols-rounded">add</span><span>${fabLabel}</span></button>` : ""}
       </div>
     </div>
 
@@ -756,15 +875,16 @@ function renderFolderDetail(main, room, sectionId) {
       </div>` : ""}
 
     <div class="hero-card" style="margin-bottom:16px;">
-      <div class="financial-grid">
-        <div><div class="stat-label" style="color:rgba(248,250,252,0.75);">Gross Collected</div><div class="mono" style="font-size:22px;font-weight:700;">${formatPhp(fin.gross)}</div></div>
-        <div><div class="stat-label" style="color:rgba(248,250,252,0.75);">Expenses</div><div class="mono" style="font-size:22px;font-weight:700;">${formatPhp(fin.expenses)}</div></div>
-        <div><div class="stat-label" style="color:rgba(248,250,252,0.75);">Net Balance</div><div class="mono" style="font-size:22px;font-weight:700;color:#34d399;">${formatPhp(fin.net)}</div></div>
+      <div class="financial-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));">
+        <div><div class="stat-label" style="color:rgba(248,250,252,0.75);">Gross Collected</div><div class="mono" style="font-size:21px;font-weight:700;">${formatPhp(fin.gross)}</div></div>
+        <div><div class="stat-label" style="color:rgba(248,250,252,0.75);">Expenses</div><div class="mono" style="font-size:21px;font-weight:700;">${formatPhp(fin.expenses)}</div></div>
+        <div><div class="stat-label" style="color:rgba(248,250,252,0.75);">Disbursements</div><div class="mono" style="font-size:21px;font-weight:700;">${formatPhp(fin.disbursements)}</div></div>
+        <div><div class="stat-label" style="color:rgba(248,250,252,0.75);">Net Balance</div><div class="mono" style="font-size:21px;font-weight:700;color:#34d399;">${formatPhp(fin.net)}</div></div>
       </div>
       ${fin.mergedCount > 0 ? `<div class="small" style="opacity:0.85;">Includes ${formatPhp(fin.mergedGross)} from ${fin.mergedCount} merged subfolder(s).</div>` : ""}
-      ${Number(sec.TargetFeeAmount) > 0 ? `
+      ${targetFee > 0 ? `
         <div style="margin-top:8px;">
-          <div class="row-between small"><span>Target Fee: ${formatPhp(sec.TargetFeeAmount)} / student</span><span class="mono">${targetPct}%</span></div>
+          <div class="row-between small"><span>Target Fee: ${formatPhp(targetFee)} / student</span><span class="mono">${targetPct}%</span></div>
           <div class="progress-track"><div class="progress-fill" style="width:${targetPct}%;"></div></div>
         </div>` : ""}
     </div>
@@ -781,12 +901,13 @@ function renderFolderDetail(main, room, sectionId) {
       </div>` : ""}
 
     <div class="row-between" style="margin-bottom:14px;">
-      <div class="segmented-track cols-3" style="width:360px;max-width:100%;">
+      <div class="segmented-track" style="display:grid;grid-template-columns:repeat(4,minmax(90px,1fr));max-width:100%;">
         <button type="button" class="seg-btn ${state.folderTab === "payments" ? "active" : ""}" data-ftab="payments">Payments (${secPays.length})</button>
         <button type="button" class="seg-btn ${state.folderTab === "expenses" ? "active" : ""}" data-ftab="expenses">Expenses (${secExps.length})</button>
+        <button type="button" class="seg-btn ${state.folderTab === "disbursements" ? "active" : ""}" data-ftab="disbursements">Releases (${secDisbs.length})</button>
         <button type="button" class="seg-btn ${state.folderTab === "roster" ? "active" : ""}" data-ftab="roster">Roster (${secRoster.length})</button>
       </div>
-      <div class="input-box" style="min-width:260px;">
+      <div class="input-box" style="min-width:240px;">
         <span class="material-symbols-rounded">search</span>
         <input type="search" id="folder-search" placeholder="Search name, receipt #, ID..." value="${esc(state.searchText)}" />
       </div>
@@ -799,17 +920,18 @@ function renderFolderDetail(main, room, sectionId) {
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Student</th><th>Receipt No.</th><th>Amount</th><th>Mode</th><th>Proof</th><th>Status</th><th>Date</th></tr></thead>
+            <thead><tr><th>Student</th><th>Receipt No.</th><th>Items / Purpose</th><th>Amount</th><th>Mode</th><th>Status</th><th>Date</th></tr></thead>
             <tbody>
               ${filteredPays.map((p) => {
                 const stText = p.Status === 2 ? "Voided" : p.Status === 1 ? "Partial" : "Paid";
                 const cls = p.Status === 2 ? "bad" : p.Status === 1 ? "warn" : "ok";
+                const itemCount = Array.isArray(p.Items) ? p.Items.length : 0;
                 return `<tr class="clickable" data-pay-id="${p.Id}">
-                  <td><strong>${esc(`${p.FirstName} ${p.LastName}`)}</strong><div class="muted small">${esc(p.StudentNumber || p.Purpose)}</div></td>
-                  <td class="mono">${esc(p.ReceiptNo)}</td>
+                  <td><strong>${esc(`${p.FirstName} ${p.LastName}`)}</strong><div class="muted small">${esc(p.StudentNumber || "—")}</div></td>
+                  <td class="mono">${esc(p.ReceiptNo)}${p.BatchId ? `<div class="muted small">Split Batch</div>` : ""}</td>
+                  <td>${esc(p.Purpose || "—")}${itemCount > 1 ? `<div class="muted small">${itemCount} line items</div>` : ""}</td>
                   <td class="mono"><strong>${formatPhp(p.Amount)}</strong></td>
                   <td>${esc(p.PaymentMode)}</td>
-                  <td>${p.RemoteProofUrl ? `<a href="${esc(p.RemoteProofUrl)}" target="_blank" onclick="event.stopPropagation();" style="color:var(--accent);font-weight:600;">Cloudinary</a>` : (p.LocalProofPath ? "Local" : esc(p.ReferenceNumber || "—"))}</td>
                   <td><span class="pill ${cls}">${stText}</span></td>
                   <td class="mono small">${esc(ticksToDateStr(p.CreatedAt))}</td>
                 </tr>`;
@@ -839,24 +961,47 @@ function renderFolderDetail(main, room, sectionId) {
         </div>
       </div>` : ""}
 
+    ${state.folderTab === "disbursements" ? `
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Payee</th><th>Type</th><th>Reason</th><th>Amount</th><th>Mode</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>
+              ${secDisbs.map((d) => `
+                <tr>
+                  <td><strong>${esc(d.PayeeName)}</strong><div class="muted small mono">${esc(d.PayeeStudentIdentity || "")}</div></td>
+                  <td><span class="pill">${esc(d.Type)}</span></td>
+                  <td>${esc(d.Reason || "—")}${d.LinkedReceiptNo ? `<div class="muted small mono">Ref: ${esc(d.LinkedReceiptNo)}</div>` : ""}</td>
+                  <td class="mono"><strong>${formatPhp(d.Amount)}</strong></td>
+                  <td>${esc(d.PaymentMode || "Cash")}</td>
+                  <td><span class="pill ${d.Status === 1 ? "bad" : "ok"}">${d.Status === 1 ? "Voided" : "Released"}</span></td>
+                  <td>${d.Status !== 1 && !room.IsArchived ? `<button type="button" class="btn btn-danger btn-sm" data-void-disb="${d.Id}">Void</button>` : "—"}</td>
+                </tr>`).join("") || `<tr><td colspan="7" class="muted">No cash disbursements / refunds recorded yet.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>` : ""}
+
     ${state.folderTab === "roster" ? `
       <div class="stack">
         <div class="row-gap">
+          <button type="button" class="chip-btn ${state.unpaidOnly ? "active" : ""}" id="btn-toggle-unpaid">Who Still Owes</button>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-unpaid">Copy Unpaid List</button>
-          ${!room.IsArchived ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-roster">Paste Student List</button>` : ""}
+          ${!room.IsArchived ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-roster">Bulk Roster CSV Import</button>` : ""}
         </div>
         <div class="card">
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Student Name</th><th>Student No.</th><th>Status</th><th>Quick Action</th></tr></thead>
+              <thead><tr><th>Student Name</th><th>${esc(idLabel)}</th><th>Paid / Balance</th><th>Status</th><th>Quick Action</th></tr></thead>
               <tbody>
-                ${rosterStatus.map(({ st, status }) => `
+                ${rosterStatus.map(({ st, status, paidSum, balance }) => `
                   <tr>
                     <td><strong>${esc(`${st.FirstName} ${st.LastName}`)}</strong></td>
                     <td class="mono">${esc(st.StudentNumber || "—")}</td>
+                    <td class="mono small">${formatPhp(paidSum)}${targetFee > 0 && balance > 0 ? ` <span class="muted">(Bal ${formatPhp(balance)})</span>` : ""}</td>
                     <td><span class="pill ${status === "Paid" ? "ok" : status === "Partial" ? "warn" : "bad"}">${status}</span></td>
                     <td>${!room.IsArchived ? `<button type="button" class="btn btn-primary btn-sm" data-pay-student="${st.Id}">Record Payment</button>` : "—"}</td>
-                  </tr>`).join("") || `<tr><td colspan="4" class="muted">No students added to roster yet.</td></tr>`}
+                  </tr>`).join("") || `<tr><td colspan="5" class="muted">${state.unpaidOnly ? "Everyone on the roster has paid!" : "No students added to roster yet."}</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -869,6 +1014,7 @@ function renderFolderDetail(main, room, sectionId) {
     else goNav("ledger", null);
   });
   document.getElementById("btn-add-sub")?.addEventListener("click", () => openFolderModal(room.Id, sec.Id));
+  document.getElementById("btn-period-close")?.addEventListener("click", () => openReconciliationModal(room, sec, fin));
   main.querySelectorAll("[data-sub]").forEach((el) => el.addEventListener("click", () => goNav("ledger", el.getAttribute("data-sub"))));
   main.querySelectorAll("[data-ftab]").forEach((el) => el.addEventListener("click", () => { state.folderTab = el.getAttribute("data-ftab"); renderFolderDetail(main, room, sectionId); }));
   main.querySelectorAll("[data-sfilt]").forEach((el) => el.addEventListener("click", () => { state.statusFilter = el.getAttribute("data-sfilt"); renderFolderDetail(main, room, sectionId); }));
@@ -879,20 +1025,25 @@ function renderFolderDetail(main, room, sectionId) {
     if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
   });
   document.getElementById("chk-merge-parent")?.addEventListener("change", async (e) => {
+    const before = { MergeGrossToParent: sec.MergeGrossToParent };
     sec.MergeGrossToParent = e.target.checked;
     sec.UpdatedAt = nowTicksPair().num;
     await idbPut("sections", sec);
     await addAudit(room.Id, sec.Id, sec.Name, null, "FOLDER_MERGE_UPDATED", `MergeGrossToParent set to ${sec.MergeGrossToParent}.`);
+    await appendChangeLog({ entityType: "Folder", entityId: sec.Id, operation: "Update", beforeObj: before, afterObj: { MergeGrossToParent: sec.MergeGrossToParent }, changedFields: ["MergeGrossToParent"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
     renderFolderDetail(main, room, sectionId);
   });
   document.getElementById("btn-export-xlsx")?.addEventListener("click", async () => {
-    const file = await exportSectionWorkbook(sec, roomSecs, roomPays, roomExps, state.cash.turnovers.filter((t) => t.RoomId === room.Id), state.cash.audits.filter((a) => a.RoomId === room.Id));
+    const file = await exportSectionWorkbook(sec, roomSecs, roomPays, roomExps, state.cash.turnovers.filter((t) => t.RoomId === room.Id), state.cash.audits.filter((a) => a.RoomId === room.Id), roomDisbs);
     await addAudit(room.Id, sec.Id, sec.Name, null, "EXCEL_EXPORTED", `Exported ${file}`);
+    await appendChangeLog({ entityType: "Export", entityId: sec.Id, operation: "Read", afterObj: { File: file, Folder: sec.Name }, changedFields: ["ExcelExport"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
+    await reloadData();
     alert(`Downloaded ${file}`);
   });
   document.getElementById("btn-folder-fab")?.addEventListener("click", () => {
     if (state.folderTab === "expenses") openExpenseModal(room, sec);
+    else if (state.folderTab === "disbursements") openDisbursementModal(room, sec);
     else if (state.folderTab === "roster") openRosterStudentModal(room, sec);
     else openPaymentModal(room, sec);
   });
@@ -907,17 +1058,39 @@ function renderFolderDetail(main, room, sectionId) {
       const exp = secExps.find((x) => x.Id === btn.getAttribute("data-void-exp"));
       const reason = prompt(`Mandatory void reason for "${exp.Title}":`);
       if (!reason || reason.trim().length < 3) return;
+      const before = { Status: exp.Status, VoidReason: exp.VoidReason || "" };
       exp.Status = 1;
       exp.VoidReason = reason.trim();
       exp.VoidedAt = nowTicksPair().num;
       await idbPut("expenses", exp);
       await addAudit(room.Id, sec.Id, sec.Name, null, "EXPENSE_VOIDED", `Voided expense ${exp.Title} (${formatPhp(exp.Amount)}): ${reason}`);
+      await appendChangeLog({ entityType: "Expense", entityId: exp.Id, operation: "Update", beforeObj: before, afterObj: { Status: 1, VoidReason: exp.VoidReason, Amount: exp.Amount }, changedFields: ["Status", "VoidReason"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
       await reloadData();
       renderFolderDetail(main, room, sectionId);
     });
   });
+  main.querySelectorAll("[data-void-disb]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const disb = secDisbs.find((x) => x.Id === btn.getAttribute("data-void-disb"));
+      const reason = prompt(`Mandatory void reason for release to "${disb.PayeeName}":`);
+      if (!reason || reason.trim().length < 3) return;
+      const before = { Status: disb.Status, VoidReason: disb.VoidReason || "" };
+      disb.Status = 1;
+      disb.VoidReason = reason.trim();
+      disb.VoidedAt = nowTicksPair().num;
+      await idbPut("disbursements", disb);
+      await addAudit(room.Id, sec.Id, sec.Name, null, "DISBURSEMENT_VOIDED", `Voided ${disb.Type} to ${disb.PayeeName} (${formatPhp(disb.Amount)}): ${reason}`);
+      await appendChangeLog({ entityType: "Disbursement", entityId: disb.Id, operation: "Update", beforeObj: before, afterObj: { Status: 1, VoidReason: disb.VoidReason, Amount: disb.Amount }, changedFields: ["Status", "VoidReason"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
+      await reloadData();
+      renderFolderDetail(main, room, sectionId);
+    });
+  });
+  document.getElementById("btn-toggle-unpaid")?.addEventListener("click", () => {
+    state.unpaidOnly = !state.unpaidOnly;
+    renderFolderDetail(main, room, sectionId);
+  });
   document.getElementById("btn-copy-unpaid")?.addEventListener("click", async () => {
-    const unpaid = rosterStatus.filter((r) => r.status !== "Paid").map((r) => `- ${r.st.FirstName} ${r.st.LastName}${r.st.StudentNumber ? ` (${r.st.StudentNumber})` : ""} [${r.status}]`);
+    const unpaid = rosterStatus.filter((r) => r.status !== "Paid").map((r) => `- ${r.st.FirstName} ${r.st.LastName}${r.st.StudentNumber ? ` (${r.st.StudentNumber})` : ""} [${r.status}${r.balance > 0 ? ` · Bal ${formatPhp(r.balance)}` : ""}]`);
     const txt = unpaid.length ? `Unpaid List — ${sec.Name}\n` + unpaid.join("\n") : "Everyone on the roster has paid!";
     await navigator.clipboard.writeText(txt);
     alert(`Copied ${unpaid.length} unpaid student(s) to clipboard.`);
@@ -972,6 +1145,7 @@ function openFolderModal(roomId, parentSectionId) {
     };
     await idbPut("sections", sec);
     await addAudit(roomId, sec.Id, sec.Name, null, "FOLDER_CREATED", `Created ${parentSectionId ? "subfolder" : "folder"} "${sec.Name}".`);
+    await appendChangeLog({ entityType: "Folder", entityId: sec.Id, operation: "Create", afterObj: { Name: sec.Name, TargetFeeAmount: sec.TargetFeeAmount }, changedFields: ["Name", "TargetFeeAmount"], actorName: actorMeta().name, actorRole: "Owner", roomId });
     await reloadData();
     closeModal();
     goNav("ledger", sec.Id);
@@ -980,34 +1154,75 @@ function openFolderModal(roomId, parentSectionId) {
 
 function openPaymentModal(room, sec, prefillStudent = null) {
   const modes = getEnabledModes(room);
-  const snSuffix = prefillStudent?.StudentNumber?.startsWith("02000") ? prefillStudent.StudentNumber.slice(5) : (prefillStudent?.StudentNumber || "");
+  const policy = state.orgConfig?.IdentityPolicy || DEFAULT_IDENTITY_POLICY;
+  const idLabel = policy.Label || "Student No.";
+  const categories = (state.orgConfig?.Categories || []).filter((c) => c.IsActive !== false);
+  const targetFee = Number(sec.TargetFeeAmount || 0);
+  const modesHtml = modes.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+
+  let isBulk = false;
   let uploadedProofUrl = null;
   let localProofDataUrl = null;
+  const items = [];
+  if (targetFee > 0) {
+    items.push({ CategoryName: categories[0]?.Name || "Fees", ItemName: sec.Name, Quantity: 1, UnitPrice: targetFee, LineTotal: targetFee });
+  }
+  const bulkPlayers = [{ FirstName: prefillStudent?.FirstName || "", LastName: prefillStudent?.LastName || "", StudentNumber: prefillStudent?.StudentNumber || "" }];
+
+  const catOptionsHtml = () => {
+    const opts = categories.map((c) => `<option value="${esc(c.Name)}">${esc(c.Name)}</option>`);
+    opts.push(`<option value="__custom">Custom Category</option>`);
+    return opts.join("");
+  };
 
   showModal(`
     <h3 style="margin-top:0;">Issue Signed QR Receipt</h3>
-    <div class="muted small" style="margin-bottom:12px;">Folder: <strong>${esc(sec.Name)}</strong></div>
-    <form id="mdl-pay-form" class="stack">
-      <div class="grid-2">
-        <div class="field"><label class="field-label">First Name</label><div class="input-box"><input type="text" id="mp-fn" value="${esc(prefillStudent?.FirstName || "")}" required /></div></div>
-        <div class="field"><label class="field-label">Last Name</label><div class="input-box"><input type="text" id="mp-ln" value="${esc(prefillStudent?.LastName || "")}" required /></div></div>
+    <div class="row-between" style="margin-bottom:12px;">
+      <span class="muted small">Folder: <strong>${esc(sec.Name)}</strong></span>
+      <div class="segmented-track cols-2" style="width:240px;">
+        <button type="button" class="seg-btn active" id="mp-tab-single">Single</button>
+        <button type="button" class="seg-btn" id="mp-tab-bulk">Bulk Split</button>
       </div>
-      <div class="field">
-        <label class="field-label">Student Number (Optional)</label>
-        <div class="row-gap">
-          <span class="pill mono">02000</span>
-          <div class="input-box" style="flex:1;"><input type="text" id="mp-sn" maxlength="11" placeholder="6 digits (e.g., 123456)" value="${esc(snSuffix)}" /></div>
+    </div>
+    <form id="mdl-pay-form" class="stack">
+      <div id="mp-single-payer" class="stack">
+        <div class="grid-2">
+          <div class="field"><label class="field-label">First Name</label><div class="input-box"><input type="text" id="mp-fn" value="${esc(prefillStudent?.FirstName || "")}" /></div></div>
+          <div class="field"><label class="field-label">Last Name</label><div class="input-box"><input type="text" id="mp-ln" value="${esc(prefillStudent?.LastName || "")}" /></div></div>
+        </div>
+        <div class="field">
+          <label class="field-label">${esc(idLabel)} ${policy.Required ? "(Required)" : "(Optional)"}</label>
+          <div class="input-box"><input type="text" id="mp-sn" placeholder="${esc(policy.Example || "Enter ID")}" value="${esc(prefillStudent?.StudentNumber || "")}" /></div>
         </div>
       </div>
-      <div class="grid-2">
-        <div class="field"><label class="field-label">Purpose</label><div class="input-box"><input type="text" id="mp-purpose" value="${esc(Number(sec.TargetFeeAmount) > 0 ? sec.Name : "")}" required /></div></div>
-        <div class="field"><label class="field-label">Amount (PHP)</label><div class="input-box"><span class="mono" style="font-weight:700;color:var(--accent);">₱</span><input type="number" id="mp-amt" step="0.01" min="0.01" value="${Number(sec.TargetFeeAmount) > 0 ? Number(sec.TargetFeeAmount).toFixed(2) : ""}" required /></div></div>
+
+      <div id="mp-bulk-box" class="stack hidden">
+        <div class="field"><label class="field-label">Group / Batch Payer Name (Optional)</label><div class="input-box"><input type="text" id="mp-batch-payer" placeholder="e.g., Team Captain / Class Rep" /></div></div>
+        <div id="mp-bulk-players" class="stack"></div>
+        <button type="button" class="btn btn-secondary btn-sm" id="mp-add-player">+ Add Player / Student (Gets Own Unique QR)</button>
       </div>
+
+      <div class="card" style="padding:12px;background:var(--surface);">
+        <div class="row-between" style="margin-bottom:8px;">
+          <strong class="small">Line Items Builder</strong>
+          <span class="mono small" id="mp-items-total" style="font-weight:700;color:var(--accent);">Total: ${formatPhp(0)}</span>
+        </div>
+        <div class="item-builder-row">
+          <div class="field"><label class="small muted">Category</label><div class="input-box"><select id="mp-cat">${catOptionsHtml()}</select></div></div>
+          <div class="field"><label class="small muted">Item</label><div class="input-box"><select id="mp-item"></select></div></div>
+          <div class="field"><label class="small muted">Qty</label><div class="input-box"><input type="number" id="mp-qty" min="1" value="1" /></div></div>
+          <div class="field"><label class="small muted">Price</label><div class="input-box"><input type="number" id="mp-price" step="0.01" min="0" value="0" /></div></div>
+          <button type="button" class="btn btn-secondary btn-sm" id="mp-add-item">Add</button>
+        </div>
+        <div id="mp-custom-item-row" class="hidden" style="margin-top:8px;">
+          <div class="input-box"><input type="text" id="mp-custom-name" placeholder="Enter custom item / purpose name" /></div>
+        </div>
+        <div id="mp-items-list" style="margin-top:10px;"></div>
+      </div>
+
       <div class="field">
         <label class="field-label">Payment Mode</label>
-        <div class="input-box">
-          <select id="mp-mode">${modes.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")}</select>
-        </div>
+        <div class="input-box"><select id="mp-mode">${modesHtml}</select></div>
       </div>
       <div id="mp-online-box" class="stack hidden">
         <div class="field"><label class="field-label">Reference / Transaction ID</label><div class="input-box"><input type="text" id="mp-ref" placeholder="GCash / Maya / Bank ref #" /></div></div>
@@ -1024,6 +1239,118 @@ function openPaymentModal(room, sec, prefillStudent = null) {
       </div>
     </form>
   `);
+
+  const catSel = document.getElementById("mp-cat");
+  const itemSel = document.getElementById("mp-item");
+  const priceInp = document.getElementById("mp-price");
+  const qtyInp = document.getElementById("mp-qty");
+  const customRow = document.getElementById("mp-custom-item-row");
+
+  function syncItemDropdown() {
+    const catName = catSel.value;
+    const cat = categories.find((c) => c.Name === catName);
+    const catItems = (cat?.Items || []).filter((i) => i.IsActive !== false);
+    const opts = catItems.map((i) => `<option value="${esc(i.Name)}" data-price="${Number(i.DefaultUnitPrice || 0)}">${esc(i.Name)} (${formatPhp(i.DefaultUnitPrice || 0)})</option>`);
+    opts.push(`<option value="__custom" data-price="0">Custom / Free-text...</option>`);
+    itemSel.innerHTML = opts.join("");
+    const firstOpt = itemSel.selectedOptions[0];
+    const isCust = itemSel.value === "__custom";
+    customRow.classList.toggle("hidden", !isCust);
+    if (!isCust && firstOpt) priceInp.value = Number(firstOpt.getAttribute("data-price") || 0).toFixed(2);
+  }
+  catSel.addEventListener("change", syncItemDropdown);
+  itemSel.addEventListener("change", () => {
+    const opt = itemSel.selectedOptions[0];
+    const isCust = itemSel.value === "__custom";
+    customRow.classList.toggle("hidden", !isCust);
+    if (!isCust && opt) priceInp.value = Number(opt.getAttribute("data-price") || 0).toFixed(2);
+  });
+  syncItemDropdown();
+
+  function renderItemsList() {
+    const sum = items.reduce((s, x) => s + Number(x.LineTotal || 0), 0);
+    const perPlayerLabel = isBulk ? ` (${formatPhp(sum)} x ${bulkPlayers.length} = ${formatPhp(sum * bulkPlayers.length)})` : "";
+    document.getElementById("mp-items-total").textContent = `Receipt Total: ${formatPhp(sum)}${perPlayerLabel}`;
+    document.getElementById("mp-items-list").innerHTML = items.length ? items.map((it, idx) => `
+      <div class="row-between small" style="padding:4px 0;border-top:1px solid var(--outline);">
+        <span><strong>${esc(it.ItemName)}</strong> <span class="muted">(${esc(it.CategoryName)}) x${it.Quantity}</span></span>
+        <span class="row-gap">
+          <span class="mono">${formatPhp(it.LineTotal)}</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-rm-item="${idx}" style="padding:2px 7px;">x</button>
+        </span>
+      </div>`).join("") : `<div class="muted small">No rows added yet — click Add above or pick an item and submit directly.</div>`;
+    document.querySelectorAll("[data-rm-item]").forEach((b) => b.addEventListener("click", () => {
+      items.splice(Number(b.getAttribute("data-rm-item")), 1);
+      renderItemsList();
+    }));
+  }
+
+  function buildItemFromPicker() {
+    const catName = catSel.value === "__custom" ? "General" : catSel.value;
+    const itemName = itemSel.value === "__custom" ? (document.getElementById("mp-custom-name").value.trim() || "Custom Payment") : itemSel.value;
+    const qty = Math.max(1, Number(qtyInp.value || 1));
+    const unitPrice = Number(priceInp.value || 0);
+    if (unitPrice <= 0) return null;
+    return { CategoryName: catName, ItemName: itemName, Quantity: qty, UnitPrice: unitPrice, LineTotal: qty * unitPrice };
+  }
+
+  document.getElementById("mp-add-item").addEventListener("click", () => {
+    const built = buildItemFromPicker();
+    if (!built) { alert("Enter a unit price greater than 0."); return; }
+    items.push(built);
+    renderItemsList();
+  });
+
+  function renderBulkPlayers() {
+    document.getElementById("mp-bulk-players").innerHTML = bulkPlayers.map((pl, idx) => `
+      <div class="bulk-player-card">
+        <div class="row-between">
+          <strong class="small">Player #${idx + 1}</strong>
+          ${bulkPlayers.length > 1 ? `<button type="button" class="btn btn-danger btn-sm" data-rm-pl="${idx}" style="padding:2px 8px;">Remove</button>` : ""}
+        </div>
+        <div class="grid-2">
+          <div class="input-box"><input type="text" placeholder="First Name" value="${esc(pl.FirstName)}" data-pl-fn="${idx}" /></div>
+          <div class="input-box"><input type="text" placeholder="Last Name" value="${esc(pl.LastName)}" data-pl-ln="${idx}" /></div>
+        </div>
+        <div class="input-box"><input type="text" placeholder="${esc(idLabel)} (${esc(policy.Example || "optional")})" value="${esc(pl.StudentNumber)}" data-pl-sn="${idx}" /></div>
+      </div>`).join("");
+    document.querySelectorAll("[data-pl-fn]").forEach((i) => i.addEventListener("input", () => { bulkPlayers[Number(i.getAttribute("data-pl-fn"))].FirstName = i.value; }));
+    document.querySelectorAll("[data-pl-ln]").forEach((i) => i.addEventListener("input", () => { bulkPlayers[Number(i.getAttribute("data-pl-ln"))].LastName = i.value; }));
+    document.querySelectorAll("[data-pl-sn]").forEach((i) => i.addEventListener("input", () => { bulkPlayers[Number(i.getAttribute("data-pl-sn"))].StudentNumber = i.value; }));
+    document.querySelectorAll("[data-rm-pl]").forEach((b) => b.addEventListener("click", () => {
+      bulkPlayers.splice(Number(b.getAttribute("data-rm-pl")), 1);
+      renderBulkPlayers();
+      renderItemsList();
+    }));
+  }
+
+  document.getElementById("mp-add-player").addEventListener("click", () => {
+    bulkPlayers.push({ FirstName: "", LastName: "", StudentNumber: "" });
+    renderBulkPlayers();
+    renderItemsList();
+  });
+
+  document.getElementById("mp-tab-single").addEventListener("click", () => {
+    isBulk = false;
+    document.getElementById("mp-tab-single").classList.add("active");
+    document.getElementById("mp-tab-bulk").classList.remove("active");
+    document.getElementById("mp-single-payer").classList.remove("hidden");
+    document.getElementById("mp-bulk-box").classList.add("hidden");
+    document.getElementById("mp-submit").textContent = "Issue QR Receipt";
+    renderItemsList();
+  });
+  document.getElementById("mp-tab-bulk").addEventListener("click", () => {
+    isBulk = true;
+    document.getElementById("mp-tab-bulk").classList.add("active");
+    document.getElementById("mp-tab-single").classList.remove("active");
+    document.getElementById("mp-single-payer").classList.add("hidden");
+    document.getElementById("mp-bulk-box").classList.remove("hidden");
+    document.getElementById("mp-submit").textContent = "Issue Split QR Receipts";
+    renderBulkPlayers();
+    renderItemsList();
+  });
+
+  renderItemsList();
 
   const modeSel = document.getElementById("mp-mode");
   const onlineBox = document.getElementById("mp-online-box");
@@ -1048,13 +1375,14 @@ function openPaymentModal(room, sec, prefillStudent = null) {
     const errEl = document.getElementById("mp-err");
     errEl.classList.add("hidden");
 
-    const fn = document.getElementById("mp-fn").value.trim();
-    const ln = document.getElementById("mp-ln").value.trim();
-    const snRes = validateStudentNumber(document.getElementById("mp-sn").value);
-    if (!snRes.valid) { errEl.textContent = snRes.error; errEl.classList.remove("hidden"); return; }
+    const workingItems = items.length ? [...items] : [buildItemFromPicker()].filter(Boolean);
+    if (!workingItems.length) {
+      errEl.textContent = "Add at least one line item with price > 0."; errEl.classList.remove("hidden"); return;
+    }
 
-    const purpose = document.getElementById("mp-purpose").value.trim();
-    const amount = Number(document.getElementById("mp-amt").value || 0);
+    const amount = workingItems.reduce((s, x) => s + Number(x.LineTotal || 0), 0);
+    const purpose = workingItems.map((x) => `${x.ItemName}${x.Quantity > 1 ? ` x${x.Quantity}` : ""}`).join(", ");
+    const itemDupKey = workingItems.map((x) => `${x.CategoryName}:${x.ItemName}`).sort().join("+");
     const mode = modeSel.value;
     const refId = document.getElementById("mp-ref").value.trim();
     const hasProof = !!(uploadedProofUrl || localProofDataUrl);
@@ -1068,57 +1396,107 @@ function openPaymentModal(room, sec, prefillStudent = null) {
       }
     }
 
-    const secPays = state.cash.payments.filter((p) => p.SectionId === sec.Id);
-    const dup = findDuplicatePayment(secPays, sec.Id, snRes.normalized, fn, ln, purpose, sec.TargetFeeAmount);
-    let overrideReason = null;
-    if (dup.hasDuplicate) {
-      const reason = prompt(`Duplicate payment detected (${dup.existing.ReceiptNo} - ${formatPhp(dup.existing.Amount)}). Enter mandatory override reason to record a separate item (or Cancel):`);
-      if (!reason || reason.trim().length < 4) return;
-      overrideReason = reason.trim();
+    const payersToIssue = isBulk
+      ? bulkPlayers.map((pl) => ({ fn: pl.FirstName.trim(), ln: pl.LastName.trim(), snRaw: pl.StudentNumber.trim() }))
+      : [{ fn: document.getElementById("mp-fn").value.trim(), ln: document.getElementById("mp-ln").value.trim(), snRaw: document.getElementById("mp-sn").value.trim() }];
+
+    const validatedPayers = [];
+    for (const py of payersToIssue) {
+      if (!py.fn || !py.ln) { errEl.textContent = "First Name and Last Name are required for every payer."; errEl.classList.remove("hidden"); return; }
+      const snRes = validateIdentity(py.snRaw, policy);
+      if (!snRes.valid) { errEl.textContent = snRes.error; errEl.classList.remove("hidden"); return; }
+      validatedPayers.push({ ...py, snNorm: snRes.normalized });
     }
 
     const secret = (await getSecret(room.Id)) || randomHex(32);
     await setSecret(room.Id, secret);
     const ticks = nowTicksPair();
     const actor = actorMeta();
-    const targetFee = Number(sec.TargetFeeAmount || 0);
-    const remaining = targetFee > amount ? targetFee - amount : 0;
+    const secPays = state.cash.payments.filter((p) => p.SectionId === sec.Id);
+    const batchId = isBulk ? crypto.randomUUID() : null;
+    const batchNo = isBulk ? generateBatchReceiptNo(room.ReceiptPrefix) : null;
+    const issuedPayments = [];
 
-    const payment = {
-      Id: crypto.randomUUID(),
-      CreatedAt: ticks.num,
-      UpdatedAt: ticks.num,
-      SyncState: 0,
-      IsDeleted: false,
-      RoomId: room.Id,
-      SectionId: sec.Id,
-      SectionName: sec.Name,
-      ReceiptNo: generateReceiptNo(room.ReceiptPrefix),
-      FirstName: fn,
-      LastName: ln,
-      StudentNumber: snRes.normalized,
-      StudentIdentityKey: buildStudentIdentityKey(sec.Id, snRes.normalized, fn, ln, purpose, targetFee),
-      Purpose: purpose,
-      Amount: amount,
-      AmountDue: targetFee > 0 ? targetFee : amount,
-      RemainingBalance: remaining,
-      PaymentMode: mode,
-      ReferenceNumber: refId || null,
-      LocalProofPath: localProofDataUrl,
-      RemoteProofUrl: uploadedProofUrl,
-      Status: remaining > 0 ? 1 : 0,
-      DuplicateOverrideReason: overrideReason,
-      Signature: "",
-      ActorUserId: actor.id,
-      ActorName: actor.name,
-      ActorRole: actor.role
-    };
-    payment.Signature = await computePaymentSignature(secret, payment);
-    await idbPut("payments", payment);
-    await addAudit(room.Id, sec.Id, sec.Name, payment.ReceiptNo, "PAYMENT_RECORDED", `Issued ${payment.ReceiptNo} to ${fn} ${ln} (${formatPhp(amount)}, ${mode}).`);
+    for (const vp of validatedPayers) {
+      const dup = findDuplicatePayment(secPays, sec.Id, vp.snNorm, vp.fn, vp.ln, itemDupKey, 0);
+      let overrideReason = null;
+      if (dup.hasDuplicate) {
+        const reason = prompt(`Duplicate item payment detected for ${vp.fn} ${vp.ln} (${dup.existing.ReceiptNo}). Enter override reason (or Cancel):`);
+        if (!reason || reason.trim().length < 4) return;
+        overrideReason = reason.trim();
+      }
+      const remaining = targetFee > amount ? targetFee - amount : 0;
+      const payment = {
+        Id: crypto.randomUUID(),
+        CreatedAt: ticks.num,
+        UpdatedAt: ticks.num,
+        SyncState: 0,
+        IsDeleted: false,
+        RoomId: room.Id,
+        SectionId: sec.Id,
+        SectionName: sec.Name,
+        BatchId: batchId,
+        BatchReceiptNo: batchNo,
+        ReceiptNo: generateReceiptNo(room.ReceiptPrefix),
+        FirstName: vp.fn,
+        LastName: vp.ln,
+        StudentNumber: vp.snNorm,
+        StudentIdentityKey: buildStudentIdentityKey(sec.Id, vp.snNorm, vp.fn, vp.ln, itemDupKey, 0),
+        Purpose: purpose,
+        Items: workingItems.map((x) => ({ ...x })),
+        Amount: amount,
+        AmountDue: targetFee > 0 ? targetFee : amount,
+        RemainingBalance: remaining,
+        PaymentMode: mode,
+        ReferenceNumber: refId || null,
+        LocalProofPath: localProofDataUrl,
+        RemoteProofUrl: uploadedProofUrl,
+        Status: remaining > 0 ? 1 : 0,
+        DuplicateOverrideReason: overrideReason,
+        Signature: "",
+        ActorUserId: actor.id,
+        ActorName: actor.name,
+        ActorRole: actor.role
+      };
+      payment.Signature = await computePaymentSignature(secret, payment);
+      await idbPut("payments", payment);
+      await addAudit(room.Id, sec.Id, sec.Name, payment.ReceiptNo, "PAYMENT_RECORDED", `Issued ${payment.ReceiptNo} to ${vp.fn} ${vp.ln} (${formatPhp(amount)}, ${mode}).`);
+      await appendChangeLog({ entityType: "Payment", entityId: payment.Id, operation: "Create", afterObj: { ReceiptNo: payment.ReceiptNo, Student: `${vp.fn} ${vp.ln}`, Amount: amount, Items: workingItems.length }, changedFields: ["ReceiptNo", "Amount", "Items"], actorName: actor.name, actorRole: "Owner", roomId: room.Id });
+      issuedPayments.push(payment);
+    }
+
+    if (isBulk && batchId) {
+      const payerLabel = document.getElementById("mp-batch-payer").value.trim() || "Group Payer";
+      await idbPut("paymentBatches", { Id: batchId, BatchReceiptNo: batchNo, RoomId: room.Id, SectionId: sec.Id, PayerName: payerLabel, PlayerCount: issuedPayments.length, TotalAmount: amount * issuedPayments.length, PaymentMode: mode, CreatedAt: ticks.num, IsDeleted: false });
+      await addAudit(room.Id, sec.Id, sec.Name, batchNo, "BATCH_PAYMENT_CREATED", `Issued ${issuedPayments.length} unique split receipts (${formatPhp(amount * issuedPayments.length)} total).`);
+    }
+
     await reloadData();
     closeModal();
-    openReceiptModal(room, sec, payment);
+    if (issuedPayments.length === 1) {
+      openReceiptModal(room, sec, issuedPayments[0]);
+    } else {
+      showModal(`
+        <h3 style="margin-top:0;">Issued ${issuedPayments.length} Unique Split Receipts</h3>
+        <div class="muted small" style="margin-bottom:10px;">Batch: <span class="mono">${esc(batchNo)}</span> · Each player received an independently signed QR receipt.</div>
+        <div class="stack">
+          ${issuedPayments.map((ip, i) => `
+            <div class="row-between card" style="padding:10px 12px;">
+              <div><strong>${esc(`${ip.FirstName} ${ip.LastName}`)}</strong><div class="mono small muted">${esc(ip.ReceiptNo)}</div></div>
+              <div class="row-gap">
+                <strong class="mono">${formatPhp(ip.Amount)}</strong>
+                <button type="button" class="btn btn-secondary btn-sm" data-batch-open="${i}">QR / PNG</button>
+              </div>
+            </div>`).join("")}
+        </div>
+        <div style="margin-top:14px;text-align:right;"><button type="button" class="btn btn-primary" id="mb-done">Done</button></div>
+      `);
+      document.getElementById("mb-done")?.addEventListener("click", closeModal);
+      document.querySelectorAll("[data-batch-open]").forEach((b) => b.addEventListener("click", () => {
+        const payObj = issuedPayments[Number(b.getAttribute("data-batch-open"))];
+        openReceiptModal(room, sec, payObj);
+      }));
+    }
     renderFolderDetail(document.getElementById("main-content"), room, sec.Id);
   });
 }
@@ -1126,20 +1504,28 @@ function openPaymentModal(room, sec, prefillStudent = null) {
 function openReceiptModal(room, sec, p) {
   const statusText = p.Status === 2 ? "VOIDED" : p.Status === 1 ? "PARTIAL" : "PAID";
   const cls = p.Status === 2 ? "bad" : p.Status === 1 ? "warn" : "ok";
+  const idLabel = state.orgConfig?.IdentityPolicy?.Label || "Student No.";
+  const itemsHtml = Array.isArray(p.Items) && p.Items.length
+    ? `<div style="margin:10px 0;padding:8px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--outline);">
+        <div class="small muted" style="font-weight:700;margin-bottom:4px;">LINE ITEMS</div>
+        ${p.Items.map((it) => `<div class="ticket-row"><span>${esc(it.CategoryName ? `${it.CategoryName}: ` : "")}${esc(it.ItemName)} x${it.Quantity || 1}</span><strong class="mono">${formatPhp(it.LineTotal)}</strong></div>`).join("")}
+       </div>`
+    : `<div class="ticket-row"><span class="muted">Purpose</span><span>${esc(p.Purpose)}</span></div>`;
+
   showModal(`
     <div class="ticket-card" style="border:none;padding:0;">
       <div class="row-between">
         <div>
-          <h3 style="margin:0;">${esc(room.Name)}</h3>
-          <div class="muted small">${esc(room.OrganizationSubtitle)}</div>
+          <h3 style="margin:0;">${esc(state.orgConfig?.Name || room.Name)}</h3>
+          <div class="muted small">${esc(state.orgConfig?.Subtitle || room.OrganizationSubtitle)}</div>
         </div>
         <span class="pill ${cls}">${statusText}</span>
       </div>
       <div class="mono" style="font-size:32px;font-weight:700;margin:12px 0;">${formatPhp(p.Amount)}</div>
       <div class="ticket-row"><span class="muted">Receipt No.</span><strong class="mono">${esc(p.ReceiptNo)}</strong></div>
       <div class="ticket-row"><span class="muted">Student</span><strong>${esc(`${p.FirstName} ${p.LastName}`)}</strong></div>
-      <div class="ticket-row"><span class="muted">Student No.</span><span class="mono">${esc(p.StudentNumber || "—")}</span></div>
-      <div class="ticket-row"><span class="muted">Purpose</span><span>${esc(p.Purpose)}</span></div>
+      <div class="ticket-row"><span class="muted">${esc(idLabel)}</span><span class="mono">${esc(p.StudentNumber || "—")}</span></div>
+      ${itemsHtml}
       <div class="ticket-row"><span class="muted">Mode</span><span>${esc(p.PaymentMode)}</span></div>
       <div class="ticket-row"><span class="muted">Reference</span><span class="mono">${esc(p.ReferenceNumber || (p.RemoteProofUrl || p.LocalProofPath ? "Verified via Proof Photo" : "N/A"))}</span></div>
       <div class="ticket-row"><span class="muted">Recorded By</span><span>${esc(p.ActorName || "Owner")}</span></div>
@@ -1151,9 +1537,10 @@ function openReceiptModal(room, sec, p) {
         <canvas id="rcp-qr-canvas" style="border-radius:12px;border:1px solid var(--outline);"></canvas>
         <div class="muted small mono" style="margin-top:6px;">${esc(p.ReceiptNo)}</div>
       </div>
-      <div class="grid-2" style="margin-top:16px;">
+      <div class="row-gap" style="margin-top:16px;justify-content:space-between;">
         <button type="button" class="btn btn-primary" id="rcp-dl-png"><span class="material-symbols-rounded">download</span><span>Save PNG</span></button>
-        ${p.Status !== 2 && !room.IsArchived ? `<button type="button" class="btn btn-danger" id="rcp-void"><span class="material-symbols-rounded">block</span><span>Void Receipt</span></button>` : `<button type="button" class="btn btn-secondary" id="rcp-close">Close</button>`}
+        <button type="button" class="btn btn-secondary" id="rcp-history"><span class="material-symbols-rounded">history</span><span>History</span></button>
+        ${p.Status !== 2 && !room.IsArchived ? `<button type="button" class="btn btn-danger" id="rcp-void"><span class="material-symbols-rounded">block</span><span>Void</span></button>` : `<button type="button" class="btn btn-secondary" id="rcp-close">Close</button>`}
       </div>
     </div>
   `);
@@ -1161,20 +1548,130 @@ function openReceiptModal(room, sec, p) {
   const qrCanvas = document.getElementById("rcp-qr-canvas");
   if (qrCanvas) renderQrToCanvas(qrCanvas, `${p.ReceiptNo}|${p.Signature}`, 180);
 
-  document.getElementById("rcp-dl-png")?.addEventListener("click", () => downloadReceiptPng(p, room));
+  document.getElementById("rcp-dl-png")?.addEventListener("click", () => downloadReceiptPng(p, room, state.orgConfig));
+  document.getElementById("rcp-history")?.addEventListener("click", () => {
+    state.trackerSearch = p.Id;
+    closeModal();
+    goNav("tracker");
+  });
   document.getElementById("rcp-close")?.addEventListener("click", closeModal);
   document.getElementById("rcp-void")?.addEventListener("click", async () => {
     const reason = prompt(`Enter mandatory void reason for ${p.ReceiptNo}:`);
     if (!reason || reason.trim().length < 3) return;
+    const before = { Status: p.Status, VoidReason: p.VoidReason || "" };
     p.Status = 2;
     p.VoidReason = reason.trim();
     p.VoidedAt = nowTicksPair().num;
     p.UpdatedAt = p.VoidedAt;
     await idbPut("payments", p);
     await addAudit(room.Id, sec.Id, sec.Name, p.ReceiptNo, "PAYMENT_VOIDED", `Voided ${p.ReceiptNo}: ${reason}`);
+    await appendChangeLog({ entityType: "Payment", entityId: p.Id, operation: "Update", beforeObj: before, afterObj: { Status: 2, VoidReason: p.VoidReason, Amount: p.Amount }, changedFields: ["Status", "VoidReason"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
     closeModal();
     renderFolderDetail(document.getElementById("main-content"), room, sec.Id);
+  });
+}
+
+function openDisbursementModal(room, sec) {
+  const types = ["Refund", "FundRelease", "Remittance", "Reimbursement", "Advance", "Other"];
+  const modes = getEnabledModes(room);
+  const secPays = state.cash.payments.filter((p) => p.SectionId === sec.Id && p.Status !== 2);
+  const policy = state.orgConfig?.IdentityPolicy || DEFAULT_IDENTITY_POLICY;
+
+  showModal(`
+    <h3 style="margin-top:0;">Release Cash / Disbursement (${esc(sec.Name)})</h3>
+    <form id="mdl-disb-form" class="stack">
+      <div class="grid-2">
+        <div class="field"><label class="field-label">Release Type</label><div class="input-box"><select id="md-type">${types.map((t) => `<option value="${t}">${t}</option>`).join("")}</select></div></div>
+        <div class="field"><label class="field-label">Mode</label><div class="input-box"><select id="md-mode">${modes.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")}</select></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label class="field-label">Payee Name</label><div class="input-box"><input type="text" id="md-payee" placeholder="Recipient or Committee" required /></div></div>
+        <div class="field"><label class="field-label">${esc(policy.Label || "Student ID")} (Optional)</label><div class="input-box"><input type="text" id="md-id" placeholder="${esc(policy.Example || "")}" /></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label class="field-label">Amount (PHP)</label><div class="input-box"><span class="mono">₱</span><input type="number" id="md-amt" step="0.01" min="0.01" required /></div></div>
+        <div class="field"><label class="field-label">Linked Receipt (Optional)</label><div class="input-box"><select id="md-link"><option value="">None</option>${secPays.map((p) => `<option value="${p.Id}" data-rno="${esc(p.ReceiptNo)}">${esc(p.ReceiptNo)} · ${esc(`${p.FirstName} ${p.LastName}`)} (${formatPhp(p.Amount)})</option>`).join("")}</select></div></div>
+      </div>
+      <div class="field"><label class="field-label">Reason</label><div class="input-box"><textarea id="md-reason" placeholder="Reason for refund / fund release / remittance" required></textarea></div></div>
+      <div class="row-gap" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary" id="md-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Record Cash Release</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("md-cancel").addEventListener("click", closeModal);
+  document.getElementById("mdl-disb-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const linkSel = document.getElementById("md-link");
+    const linkedReceiptNo = linkSel.selectedOptions[0]?.getAttribute("data-rno") || null;
+    const ticks = nowTicksPair();
+    const actor = actorMeta();
+    const disb = {
+      Id: crypto.randomUUID(),
+      CreatedAt: ticks.num,
+      UpdatedAt: ticks.num,
+      IsDeleted: false,
+      RoomId: room.Id,
+      SectionId: sec.Id,
+      SectionName: sec.Name,
+      Type: document.getElementById("md-type").value,
+      PayeeName: document.getElementById("md-payee").value.trim(),
+      PayeeStudentIdentity: document.getElementById("md-id").value.trim() || null,
+      Amount: Number(document.getElementById("md-amt").value || 0),
+      PaymentMode: document.getElementById("md-mode").value,
+      Reason: document.getElementById("md-reason").value.trim(),
+      LinkedPaymentId: linkSel.value || null,
+      LinkedReceiptNo: linkedReceiptNo,
+      Status: 0,
+      ActorUserId: actor.id,
+      ActorName: actor.name,
+      ActorRole: actor.role
+    };
+    await idbPut("disbursements", disb);
+    await addAudit(room.Id, sec.Id, sec.Name, linkedReceiptNo, disb.Type === "Refund" ? "REFUND_ISSUED" : "DISBURSEMENT_CREATED", `Released ${formatPhp(disb.Amount)} (${disb.Type}) to ${disb.PayeeName}.`);
+    await appendChangeLog({ entityType: "Disbursement", entityId: disb.Id, operation: "Create", afterObj: { Type: disb.Type, PayeeName: disb.PayeeName, Amount: disb.Amount }, changedFields: ["Type", "PayeeName", "Amount"], actorName: actor.name, actorRole: "Owner", roomId: room.Id });
+    await reloadData();
+    closeModal();
+    state.folderTab = "disbursements";
+    goNav("ledger", sec.Id);
+  });
+}
+
+function openReconciliationModal(room, sec, fin) {
+  showModal(`
+    <h3 style="margin-top:0;">Period Close Reconciliation</h3>
+    <div class="muted small" style="margin-bottom:12px;">Folder: <strong>${esc(sec.Name)}</strong></div>
+    <div class="stack">
+      <div class="row-between"><span>Gross Collected</span><strong class="mono">${formatPhp(fin.gross)}</strong></div>
+      <div class="row-between"><span>Operational Expenses</span><strong class="mono">-${formatPhp(fin.expenses)}</strong></div>
+      <div class="row-between"><span>Disbursements / Releases</span><strong class="mono">-${formatPhp(fin.disbursements)}</strong></div>
+      <div class="row-between" style="border-top:1px solid var(--outline);padding-top:8px;"><strong>Expected Net Carry-Forward</strong><strong class="mono" style="color:var(--accent);">${formatPhp(fin.net)}</strong></div>
+      <div class="field"><label class="field-label">Counted Physical + Bank Balance (PHP)</label><div class="input-box"><input type="number" id="mr-counted" step="0.01" value="${fin.net.toFixed(2)}" /></div></div>
+      <div class="field"><label class="field-label">Period Close Notes</label><div class="input-box"><input type="text" id="mr-note" placeholder="e.g., End of Week 1 Close" /></div></div>
+      <div class="row-gap" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary" id="mr-cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="mr-save">Close Period &amp; Record Snapshot</button>
+      </div>
+    </div>
+  `);
+  document.getElementById("mr-cancel").addEventListener("click", closeModal);
+  document.getElementById("mr-save").addEventListener("click", async () => {
+    const counted = Number(document.getElementById("mr-counted").value || 0);
+    const variance = counted - fin.net;
+    const note = document.getElementById("mr-note").value.trim() || `Period Close (${sec.Name})`;
+    const ticks = nowTicksPair();
+    const actor = actorMeta();
+    const secret = (await getSecret(room.Id)) || randomHex(32);
+    await setSecret(room.Id, secret);
+    const trn = { Id: crypto.randomUUID(), CreatedAt: ticks.num, UpdatedAt: ticks.num, IsDeleted: false, RoomId: room.Id, SlipNo: generateTurnoverSlipNo(), CollectorId: actor.id, CollectorName: actor.name, OwnerId: room.OwnerUserId, ExpectedAmount: fin.net, CountedAmount: counted, Variance: variance, Note: note, Status: 3, Signature: "" };
+    trn.Signature = await computeTurnoverSignature(secret, trn);
+    await idbPut("turnovers", trn);
+    await addAudit(room.Id, sec.Id, sec.Name, trn.SlipNo, "RECONCILIATION_CLOSED", `Closed "${sec.Name}": Expected ${formatPhp(fin.net)}, Counted ${formatPhp(counted)}, Variance ${formatPhp(variance)}.`);
+    await appendChangeLog({ entityType: "Reconciliation", entityId: trn.Id, operation: "Create", afterObj: { SlipNo: trn.SlipNo, ExpectedAmount: fin.net, CountedAmount: counted, Variance: variance }, changedFields: ["ExpectedAmount", "CountedAmount", "Variance"], actorName: actor.name, actorRole: "Owner", roomId: room.Id });
+    await reloadData();
+    closeModal();
+    alert(`Period closed (${trn.SlipNo}). Carry-forward variance: ${formatPhp(variance)}`);
   });
 }
 
@@ -1221,6 +1718,7 @@ function openExpenseModal(room, sec) {
     };
     await idbPut("expenses", exp);
     await addAudit(room.Id, sec.Id, sec.Name, null, "EXPENSE_RECORDED", `Recorded expense "${exp.Title}" (${formatPhp(exp.Amount)}).`);
+    await appendChangeLog({ entityType: "Expense", entityId: exp.Id, operation: "Create", afterObj: { Title: exp.Title, Category: exp.Category, Amount: exp.Amount }, changedFields: ["Title", "Category", "Amount"], actorName: actor.name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
     closeModal();
     goNav("ledger", sec.Id);
@@ -1228,12 +1726,14 @@ function openExpenseModal(room, sec) {
 }
 
 function openRosterStudentModal(room, sec) {
+  const policy = state.orgConfig?.IdentityPolicy || DEFAULT_IDENTITY_POLICY;
+  const idLabel = policy.Label || "Student No.";
   showModal(`
     <h3 style="margin-top:0;">Add Student to Roster</h3>
     <form id="mdl-st-form" class="stack">
       <div class="field"><label class="field-label">First Name</label><div class="input-box"><input type="text" id="ms-fn" required /></div></div>
       <div class="field"><label class="field-label">Last Name</label><div class="input-box"><input type="text" id="ms-ln" required /></div></div>
-      <div class="field"><label class="field-label">Student Number (Optional)</label><div class="input-box"><input type="text" id="ms-sn" placeholder="6 digits or 02000XXXXXX" /></div></div>
+      <div class="field"><label class="field-label">${esc(idLabel)} ${policy.Required ? "(Required)" : "(Optional)"}</label><div class="input-box"><input type="text" id="ms-sn" placeholder="${esc(policy.Example || "")}" /></div></div>
       <div class="row-gap" style="justify-content:flex-end;">
         <button type="button" class="btn btn-secondary" id="ms-cancel">Cancel</button>
         <button type="submit" class="btn btn-primary">Add Student</button>
@@ -1243,21 +1743,14 @@ function openRosterStudentModal(room, sec) {
   document.getElementById("ms-cancel").addEventListener("click", closeModal);
   document.getElementById("mdl-st-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const sn = validateStudentNumber(document.getElementById("ms-sn").value);
+    const sn = validateIdentity(document.getElementById("ms-sn").value, policy);
     if (!sn.valid) { alert(sn.error); return; }
     const ticks = nowTicksPair();
-    await idbPut("roster", {
-      Id: crypto.randomUUID(),
-      CreatedAt: ticks.num,
-      UpdatedAt: ticks.num,
-      SyncState: 0,
-      IsDeleted: false,
-      RoomId: room.Id,
-      SectionId: sec.Id,
-      FirstName: document.getElementById("ms-fn").value.trim(),
-      LastName: document.getElementById("ms-ln").value.trim(),
-      StudentNumber: sn.normalized
-    });
+    const rowId = crypto.randomUUID();
+    const fn = document.getElementById("ms-fn").value.trim();
+    const ln = document.getElementById("ms-ln").value.trim();
+    await idbPut("roster", { Id: rowId, CreatedAt: ticks.num, UpdatedAt: ticks.num, SyncState: 0, IsDeleted: false, RoomId: room.Id, SectionId: sec.Id, FirstName: fn, LastName: ln, StudentNumber: sn.normalized });
+    await appendChangeLog({ entityType: "Roster", entityId: rowId, operation: "Create", afterObj: { Name: `${fn} ${ln}`, StudentNumber: sn.normalized }, changedFields: ["FirstName", "LastName", "StudentNumber"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
     closeModal();
     renderFolderDetail(document.getElementById("main-content"), room, sec.Id);
@@ -1265,47 +1758,48 @@ function openRosterStudentModal(room, sec) {
 }
 
 function openBulkRosterModal(room, sec) {
+  const policy = state.orgConfig?.IdentityPolicy || DEFAULT_IDENTITY_POLICY;
   showModal(`
-    <h3 style="margin-top:0;">Bulk Add Roster Students</h3>
-    <p class="muted small">One student per line: <code>FirstName LastName</code> or <code>FirstName LastName, 02000123456</code></p>
+    <h3 style="margin-top:0;">Bulk Roster CSV Import</h3>
+    <p class="muted small">Upload a <code>.csv</code> file or paste lines: <code>FirstName LastName, ${esc(policy.Example || "02000123456")}</code>. Invalid IDs under <strong>${esc(policy.Label || "Student No.")}</strong> policy will be flagged.</p>
     <form id="mdl-bulk-form" class="stack">
-      <div class="input-box"><textarea id="mb-lines" placeholder="Ana Reyes, 02000111222&#10;Juan Dela Cruz"></textarea></div>
+      <input type="file" id="mb-csv-file" accept=".csv,.txt" />
+      <div class="input-box"><textarea id="mb-lines" placeholder="Ana Reyes, ${esc(policy.Example || "02000111222")}&#10;Juan Dela Cruz"></textarea></div>
       <div class="row-gap" style="justify-content:flex-end;">
         <button type="button" class="btn btn-secondary" id="mb-cancel">Cancel</button>
         <button type="submit" class="btn btn-primary">Import List</button>
       </div>
     </form>
   `);
+  document.getElementById("mb-csv-file").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    document.getElementById("mb-lines").value = await file.text();
+  });
   document.getElementById("mb-cancel").addEventListener("click", closeModal);
   document.getElementById("mdl-bulk-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const lines = document.getElementById("mb-lines").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const ticks = nowTicksPair();
     const items = [];
+    let skipped = 0;
     for (const line of lines) {
+      if (line.toLowerCase().startsWith("firstname") || line.toLowerCase().startsWith("name,")) continue;
       const [namePart, snPart] = line.split(",");
       const words = (namePart || "").trim().split(/\s+/);
       if (words.length < 1 || !words[0]) continue;
       const fn = words.slice(0, Math.max(1, words.length - 1)).join(" ");
       const ln = words.length > 1 ? words[words.length - 1] : "";
-      const snRes = validateStudentNumber(snPart || "");
-      items.push({
-        Id: crypto.randomUUID(),
-        CreatedAt: ticks.num,
-        UpdatedAt: ticks.num,
-        SyncState: 0,
-        IsDeleted: false,
-        RoomId: room.Id,
-        SectionId: sec.Id,
-        FirstName: fn,
-        LastName: ln,
-        StudentNumber: snRes.valid ? snRes.normalized : null
-      });
+      const snRes = validateIdentity(snPart || "", policy);
+      if (!snRes.valid) { skipped++; continue; }
+      items.push({ Id: crypto.randomUUID(), CreatedAt: ticks.num, UpdatedAt: ticks.num, SyncState: 0, IsDeleted: false, RoomId: room.Id, SectionId: sec.Id, FirstName: fn, LastName: ln, StudentNumber: snRes.normalized });
     }
     await idbPutMany("roster", items);
+    await appendChangeLog({ entityType: "Roster", entityId: sec.Id, operation: "Create", afterObj: { Imported: items.length, SkippedInvalid: skipped }, changedFields: ["BulkRosterImport"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
     closeModal();
     renderFolderDetail(document.getElementById("main-content"), room, sec.Id);
+    if (skipped > 0) alert(`Imported ${items.length} student(s). Skipped ${skipped} line(s) failing ${policy.Label} format policy.`);
   });
 }
 
@@ -1591,6 +2085,180 @@ function renderActivity(main, room) {
   }));
 }
 
+/* ---------- CRUD Tracker Tab ---------- */
+function formatDiffVal(key, val) {
+  if (val === null || val === undefined || val === "") return "—";
+  if (/amount|total|price|variance|balance/i.test(key) && !Number.isNaN(Number(val))) return formatPhp(val);
+  return typeof val === "object" ? JSON.stringify(val) : String(val);
+}
+
+function renderTracker(main, room) {
+  const q = state.trackerSearch.trim().toLowerCase();
+  const roomLogs = state.cash.changeLogs.filter((c) => !room || !c.RoomId || c.RoomId === room.Id);
+  const filtered = roomLogs.filter((c) => {
+    if (state.trackerOpFilter !== "All" && c.Operation !== state.trackerOpFilter) return false;
+    if (state.trackerEntityFilter !== "All" && c.EntityType !== state.trackerEntityFilter) return false;
+    return !q ||
+      (c.EntityId || "").toLowerCase().includes(q) ||
+      (c.EntityType || "").toLowerCase().includes(q) ||
+      (c.ActorName || "").toLowerCase().includes(q) ||
+      (c.AfterJson || "").toLowerCase().includes(q) ||
+      (c.BeforeJson || "").toLowerCase().includes(q);
+  });
+
+  const entities = ["All", ...new Set(roomLogs.map((x) => x.EntityType).filter(Boolean))];
+
+  main.innerHTML = `
+    <div class="topbar">
+      <div>
+        <h2 style="margin:0;">CRUD Audit Tracker</h2>
+        <div class="muted small">Hash-chained Create / Update / Delete / Sensitive-Read trail with Before -> After diffs</div>
+      </div>
+      <div class="row-gap">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-verify-chain"><span class="material-symbols-rounded">verified_user</span><span>Verify Hash Chain</span></button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-export-tracker"><span class="material-symbols-rounded">download</span><span>Export CSV</span></button>
+      </div>
+    </div>
+
+    ${state.lastChainResult ? `
+      <div class="${state.lastChainResult.valid ? "info-banner" : "error-banner"}" style="margin-bottom:14px;">
+        <span>${state.lastChainResult.valid
+          ? `Hash chain verified intact (${state.lastChainResult.verified}/${state.lastChainResult.total} SHA-256 links valid).`
+          : `Tamper warning! ${state.lastChainResult.brokenIds.length} broken hash link(s): ${esc(state.lastChainResult.brokenIds.join(", "))}`}</span>
+      </div>` : ""}
+
+    <div class="row-between" style="margin-bottom:12px;">
+      <div class="chips-row">
+        ${["All", "Create", "Update", "Delete", "Read"].map((op) => `<button type="button" class="chip-btn ${state.trackerOpFilter === op ? "active" : ""}" data-top="${op}">${op}</button>`).join("")}
+      </div>
+      <div class="row-gap">
+        <div class="input-box"><select id="trk-entity">${entities.map((e) => `<option value="${esc(e)}" ${state.trackerEntityFilter === e ? "selected" : ""}>${esc(e)}</option>`).join("")}</select></div>
+        <div class="input-box"><span class="material-symbols-rounded">search</span><input type="search" id="trk-search" placeholder="Filter ID, actor, details..." value="${esc(state.trackerSearch)}" /></div>
+      </div>
+    </div>
+
+    <div class="stack">
+      ${filtered.map((c) => {
+        const beforeObj = c.BeforeJson ? JSON.parse(c.BeforeJson) : {};
+        const afterObj = c.AfterJson ? JSON.parse(c.AfterJson) : {};
+        const allKeys = [...new Set([...Object.keys(beforeObj), ...Object.keys(afterObj)])];
+        const opCls = `op-${String(c.Operation || "create").toLowerCase()}`;
+        return `
+          <div class="card" style="padding:14px 16px;">
+            <div class="row-between">
+              <div class="row-gap">
+                <span class="op-badge ${opCls}">${esc(c.Operation)}</span>
+                <strong>${esc(c.EntityType)}</strong>
+                <span class="mono small muted">${esc(c.EntityId)}</span>
+              </div>
+              <span class="mono small muted">${esc(ticksToDateStr(c.CreatedAt))}</span>
+            </div>
+            <div class="small muted" style="margin-top:4px;">Actor: <strong>${esc(c.ActorName)}</strong> (${esc(c.ActorRole)}) · Fields: ${esc(c.ChangedFields || "—")}</div>
+            ${allKeys.length ? `
+              <div class="diff-grid">
+                ${allKeys.map((k) => `
+                  <div>
+                    <div class="muted" style="font-weight:700;">${esc(k)}</div>
+                    ${beforeObj[k] !== undefined ? `<div style="color:#b91c1c;">Before: ${esc(formatDiffVal(k, beforeObj[k]))}</div>` : ""}
+                    ${afterObj[k] !== undefined ? `<div style="color:#15803d;">After: ${esc(formatDiffVal(k, afterObj[k]))}</div>` : ""}
+                  </div>`).join("")}
+              </div>` : ""}
+            <div class="mono muted" style="font-size:10px;margin-top:6px;word-break:break-all;">SHA-256: ${esc(c.RowHash)}</div>
+          </div>`;
+      }).join("") || `<div class="card muted">No CRUD events match your filters yet.</div>`}
+    </div>
+  `;
+
+  main.querySelectorAll("[data-top]").forEach((b) => b.addEventListener("click", () => {
+    state.trackerOpFilter = b.getAttribute("data-top");
+    renderTracker(main, room);
+  }));
+  document.getElementById("trk-entity")?.addEventListener("change", (e) => {
+    state.trackerEntityFilter = e.target.value;
+    renderTracker(main, room);
+  });
+  document.getElementById("trk-search")?.addEventListener("input", (e) => {
+    state.trackerSearch = e.target.value;
+    renderTracker(main, room);
+    const el = document.getElementById("trk-search");
+    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+  });
+  document.getElementById("btn-verify-chain")?.addEventListener("click", async () => {
+    state.lastChainResult = await verifyChangeLogChain(state.cash.changeLogs);
+    renderTracker(main, room);
+  });
+  document.getElementById("btn-export-tracker")?.addEventListener("click", async () => {
+    const fname = exportChangeLogsCsv(filtered);
+    await appendChangeLog({ entityType: "ChangeLog", entityId: fname, operation: "Read", afterObj: { ExportedRows: filtered.length }, changedFields: ["TrackerCsvExport"], actorName: actorMeta().name, actorRole: "Owner", roomId: room?.Id || "" });
+    await reloadData();
+    renderTracker(main, room);
+  });
+}
+
+/* ---------- Student Self-View Tab ---------- */
+function renderStudentView(main, room) {
+  const policy = state.orgConfig?.IdentityPolicy || DEFAULT_IDENTITY_POLICY;
+  const qId = state.studentLookupId.trim().toLowerCase();
+  const userEmailPrefix = (state.user?.email || "").split("@")[0].toLowerCase();
+  const allPays = state.cash.payments.filter((p) => !room || p.RoomId === room.Id);
+  const mine = allPays.filter((p) => {
+    if (qId) {
+      return (p.StudentNumber || "").toLowerCase().includes(qId) ||
+        `${p.FirstName} ${p.LastName}`.toLowerCase().includes(qId);
+    }
+    return userEmailPrefix && (`${p.FirstName} ${p.LastName}`.toLowerCase().includes(userEmailPrefix) || (p.StudentNumber || "").toLowerCase() === userEmailPrefix);
+  }).sort((a, b) => Number(b.CreatedAt) - Number(a.CreatedAt));
+
+  const paidTotal = mine.filter((p) => p.Status !== 2).reduce((s, p) => s + Number(p.Amount || 0), 0);
+
+  main.innerHTML = `
+    <div class="topbar">
+      <div>
+        <h2 style="margin:0;">Student Self-View (Read-Only)</h2>
+        <div class="muted small">Inspect your own signed QR receipts &amp; paid totals without officer powers</div>
+      </div>
+    </div>
+
+    <div class="card stack" style="margin-bottom:16px;">
+      <div class="row-gap">
+        <div class="input-box" style="flex:1;"><span class="material-symbols-rounded">badge</span><input type="text" id="sv-lookup" placeholder="Enter ${esc(policy.Label || "Student No.")} or Student Name (e.g., ${esc(policy.Example || "02000123456")})" value="${esc(state.studentLookupId)}" /></div>
+        <button type="button" class="btn btn-primary" id="sv-find">Find My Receipts</button>
+      </div>
+      <div class="stats-strip" style="margin-bottom:0;">
+        <div class="card"><div class="stat-label">Matched Receipts</div><div class="stat-val mono">${mine.length}</div></div>
+        <div class="card"><div class="stat-label">Total Verified Paid</div><div class="stat-val mono" style="color:var(--accent);">${formatPhp(paidTotal)}</div></div>
+      </div>
+    </div>
+
+    <div class="stack">
+      ${mine.map((p) => `
+        <div class="card row-between clickable" data-sv-pay="${p.Id}">
+          <div>
+            <strong>${esc(p.Purpose || "Payment Receipt")}</strong>
+            <div class="muted small mono">${esc(p.ReceiptNo)} · ${esc(p.StudentNumber || `${p.FirstName} ${p.LastName}`)}</div>
+            <div class="muted small">${esc(ticksToDateStr(p.CreatedAt))}</div>
+          </div>
+          <div class="row-gap">
+            <strong class="mono">${formatPhp(p.Amount)}</strong>
+            <span class="pill ${p.Status === 2 ? "bad" : p.Status === 1 ? "warn" : "ok"}">${p.Status === 2 ? "Voided" : p.Status === 1 ? "Partial" : "Paid"}</span>
+          </div>
+        </div>`).join("") || `<div class="card muted">Enter your ${esc(policy.Label || "Student No.")} or full name above to view your personal payment history.</div>`}
+    </div>
+  `;
+
+  document.getElementById("sv-find")?.addEventListener("click", () => {
+    state.studentLookupId = document.getElementById("sv-lookup").value.trim();
+    renderStudentView(main, room);
+  });
+  main.querySelectorAll("[data-sv-pay]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const p = mine.find((x) => x.Id === row.getAttribute("data-sv-pay"));
+      const sec = state.cash.sections.find((s) => s.Id === p?.SectionId) || { Name: p?.SectionName || "Receipt" };
+      if (p) openReceiptModal(room || { Name: state.orgConfig?.Name, OrganizationSubtitle: state.orgConfig?.Subtitle, IsArchived: true }, sec, p);
+    });
+  });
+}
+
 /* ---------- Settings / Theme / Backup Tab ---------- */
 function renderSettings(main, room) {
   main.innerHTML = `
@@ -1680,6 +2348,7 @@ function renderSettings(main, room) {
       await idbPutMany("sections", b.Sections);
       await idbPutMany("payments", b.Payments);
       await idbPutMany("expenses", b.Expenses);
+      await idbPutMany("disbursements", b.Disbursements || []);
       await idbPutMany("roster", b.RosterStudents);
       await idbPutMany("turnovers", b.CashTurnovers);
       await idbPutMany("audits", b.AuditLogs);
@@ -1705,7 +2374,8 @@ async function exportRoomBackup(room) {
     state.cash.expenses.filter((e) => e.RoomId === rId),
     state.cash.roster.filter((r) => r.RoomId === rId),
     state.cash.turnovers.filter((t) => t.RoomId === rId),
-    state.cash.audits.filter((a) => a.RoomId === rId)
+    state.cash.audits.filter((a) => a.RoomId === rId),
+    state.cash.disbursements.filter((d) => d.RoomId === rId)
   );
   const name = `PaymentTracker_Backup_${new Date().toISOString().slice(0, 10)}.json`;
   downloadTextFile(json, name);

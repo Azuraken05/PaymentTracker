@@ -1,0 +1,50 @@
+@page "/admin/platform/metrics"
+@inject ISessionService Session
+@inject ILocalWorkspaceStore Store
+@inject AdminOrgCoordinator OrgCoord
+
+@if (!Session.Current.IsPlatformAdmin)
+{
+    <NotAuthorizedPanel Message="403 Forbidden: Platform Metrics are restricted to Platform Admins." />
+}
+else
+{
+    <div class="pt-stack">
+        <div>
+            <h1 style="margin:0;">Platform Metrics</h1>
+            <div class="small muted">Cross-organization totals and global change history</div>
+        </div>
+
+        <div class="pt-grid">
+            <StatCard Label="Organizations" Value="@orgs.Count.ToString()" Icon="domain" />
+            <StatCard Label="Global Users" Value="@users.Count.ToString()" Icon="group" />
+            <StatCard Label="Total Seats Used" Value="@orgs.Sum(o => o.SeatsUsed).ToString()" Icon="event_seat" />
+            <StatCard Label="Global Change Events" Value="@logs.Count.ToString()" Icon="fact_check" />
+        </div>
+
+        <div class="pt-card pt-stack">
+            <strong>Recent Cross-Org Change Events</strong>
+            @foreach (var e in logs.Take(15))
+            {
+                <ChangeDiffViewer Entry="@e" />
+            }
+            @if (logs.Count == 0)
+            {
+                <div class="muted small">No platform change logs recorded yet.</div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private List<Org> orgs = [];
+    private List<DirectoryUserItem> users = [];
+    private List<ChangeLogEntry> logs = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        orgs = (await OrgCoord.GetAllOrgsAsync()).ToList();
+        users = (await OrgCoord.GetGlobalUsersAsync()).ToList();
+        logs = (await Store.GetChangeLogsAsync(null, null)).OrderByDescending(l => l.CreatedAt).ToList();
+    }
+}

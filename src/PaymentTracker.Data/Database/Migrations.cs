@@ -13,7 +13,8 @@ public static class DatabaseMigrationRunner
     public static readonly IReadOnlyList<IMigration> Migrations =
     [
         new Migration_001_Initial(),
-        new Migration_002_CashTurnoversAndOutbox()
+        new Migration_002_CashTurnoversAndOutbox(),
+        new Migration_003_Revision2Domain()
     ];
 
     public static int LatestVersion => Migrations[^1].Version;
@@ -292,6 +293,232 @@ public sealed class Migration_002_CashTurnoversAndOutbox : IMigration
                 "Source" INTEGER NOT NULL DEFAULT 0,
                 "ExpiresAt" INTEGER NULL,
                 "LastVerifiedAt" INTEGER NOT NULL DEFAULT 0
+            );
+            """);
+    }
+}
+
+public sealed class Migration_003_Revision2Domain : IMigration
+{
+    public int Version => 3;
+
+    public void Apply(SQLiteConnection db)
+    {
+        DatabaseMigrationRunner.AddColumnIfMissing(db, "Rooms", "OrgId", "TEXT NULL");
+        DatabaseMigrationRunner.AddColumnIfMissing(db, "Rooms", "RequireApprovalForRelease", "INTEGER NOT NULL DEFAULT 0");
+        DatabaseMigrationRunner.AddColumnIfMissing(db, "Rooms", "PrimaryColorHex", "TEXT NOT NULL DEFAULT ''");
+        DatabaseMigrationRunner.AddColumnIfMissing(db, "Rooms", "LogoUrl", "TEXT NOT NULL DEFAULT ''");
+
+        DatabaseMigrationRunner.AddColumnIfMissing(db, "Payments", "BatchId", "TEXT NULL");
+        DatabaseMigrationRunner.AddColumnIfMissing(db, "Payments", "ItemsHash", "TEXT NOT NULL DEFAULT ''");
+
+        db.Execute("""
+            CREATE TABLE IF NOT EXISTS "Orgs" (
+                "Id" TEXT PRIMARY KEY NOT NULL,
+                "CreatedAt" INTEGER NOT NULL,
+                "UpdatedAt" INTEGER NOT NULL,
+                "SyncState" INTEGER NOT NULL DEFAULT 0,
+                "IsDeleted" INTEGER NOT NULL DEFAULT 0,
+                "Name" TEXT NOT NULL,
+                "Subtitle" TEXT NOT NULL DEFAULT '',
+                "LogoUrl" TEXT NOT NULL DEFAULT '',
+                "PrimaryColorHex" TEXT NOT NULL DEFAULT '#0F172A',
+                "LicenseStatus" INTEGER NOT NULL DEFAULT 0,
+                "Seats" INTEGER NOT NULL DEFAULT 250,
+                "SeatsUsed" INTEGER NOT NULL DEFAULT 0,
+                "EmailDomains" TEXT NOT NULL DEFAULT '',
+                "OwnerUserId" TEXT NOT NULL DEFAULT ''
+            );
+            """);
+
+        db.Execute("""
+            CREATE TABLE IF NOT EXISTS "OrgMembers" (
+                "Id" TEXT PRIMARY KEY NOT NULL,
+                "CreatedAt" INTEGER NOT NULL,
+                "UpdatedAt" INTEGER NOT NULL,
+                "SyncState" INTEGER NOT NULL DEFAULT 0,
+                "IsDeleted" INTEGER NOT NULL DEFAULT 0,
+                "OrgId" TEXT NOT NULL,
+                "UserId" TEXT NOT NULL,
+                "UserName" TEXT NOT NULL,
+                "UserEmail" TEXT NOT NULL DEFAULT '',
+                "Role" INTEGER NOT NULL DEFAULT 2,
+                "ApprovedBy" TEXT NULL,
+                "ApprovedAt" INTEGER NULL
+            );
+            """);
+        db.Execute("CREATE INDEX IF NOT EXISTS \"IX_OrgMembers_OrgId\" ON \"OrgMembers\" (\"OrgId\");");
+
+        db.Execute("""
+            CREATE TABLE IF NOT EXISTS "IdentityFormatPolicies" (
+                "Id" TEXT PRIMARY KEY NOT NULL,
+                "CreatedAt" INTEGER NOT NULL,
+                "UpdatedAt" INTEGER NOT NULL,
+                "SyncState" INTEGER NOT NULL DEFAULT 0,
+                "IsDeleted" INTEGER NOT NULL DEFAULT 0,
+                "OrgId" TEXT NULL,
+                "RoomId" TEXT NULL,
+                "Label" TEXT NOT NULL DEFAULT 'Student No.',
+                "Prefix" TEXT NULL,
+                "BodyLength" INTEGER NOT NULL DEFAULT 6,
+                "CharSet" INTEGER NOT NULL DEFAULT 0,
+                "Regex" TEXT NULL,
+                "Required" INTEGER NOT NULL DEFAULT 0,
+                "Example" TEXT NOT NULL DEFAULT '02000123456'
+            );
+            """);
+
+        db.Execute("""
+            CREATE TABLE IF NOT EXISTS "Categories" (
+                "Id" TEXT PRIMARY KEY NOT NULL,
+                "CreatedAt" INTEGER NOT NULL,
+                "UpdatedAt" INTEGER NOT NULL,
+                "SyncState" INTEGER NOT NULL DEFAULT 0,
+                "IsDeleted" INTEGER NOT NULL DEFAULT 0,
+                "OrgId" TEXT NULL,
+                "RoomId" TEXT NULL,
+                "Name" TEXT NOT NULL,
+                "SortOrder" INTEGER NOT NULL DEFAULT 0,
+                "IsActive" INTEGER NOT NULL DEFAULT 1
+            );
+            """);
+
+        db.Execute("""
+            CREATE TABLE IF NOT EXISTS "CatalogItems" (
+                "Id" TEXT PRIMARY KEY NOT NULL,
+                "CreatedAt" INTEGER NOT NULL,
+                "UpdatedAt" INTEGER NOT NULL,
+                "SyncState" INTEGER NOT NULL DEFAULT 0,
+                "IsDeleted" INTEGER NOT NULL DEFAULT 0,
+                "CategoryId" TEXT NOT NULL,
+                "Name" TEXT NOT NULL,
+                "DefaultUnitPrice" TEXT NULL,
+                "SortOrder" INTEGER NOT NULL DEFAULT 0,
+                "IsActive" INTEGER NOT NULL DEFAULT 1
+            );
+            """);
+        db.Execute("CREATE INDEX IF NOT EXISTS \"IX_CatalogItems_CategoryId\" ON \"CatalogItems\" (\"CategoryId\");");
+
+        db.Execute("""
+            CREATE TABLE IF NOT EXISTS "PaymentBatches" (
+                "Id" TEXT PRIMARY KEY NOT NULL,
+                "CreatedAt" INTEGER NOT NULL,
+                "UpdatedAt" INTEGER NOT NULL,
+                "SyncState" INTEGER NOT NULL DEFAULT 0,
+                "IsDeleted" INTEGER NOT NULL DEFAULT 0,
+                "RoomId" TEXT NOT NULL,
+                "SectionId" TEXT NOT NULL,
+                "BatchReceiptNo" TEXT NOT NULL,
+                "PayerName" TEXT NOT NULL DEFAULT '',
+                "TotalAmount" TEXT NOT NULL DEFAULT '0',
+                "PlayerCount" INTEGER NOT NULL DEFAULT 0,
+                "PaymentMode" TEXT NOT NULL DEFAULT 'Cash',
+                "ReferenceNumber" TEXT NULL,
+                "LocalProofPath" TEXT NULL,
+                "RemoteProofUrl" TEXT NULL,
+                "ActorUserId" TEXT NOT NULL DEFAULT '',
+                "ActorName" TEXT NOT NULL DEFAULT '',
+                "ActorRole" INTEGER NOT NULL DEFAULT 0
+            );
+            """);
+
+        db.Execute("""
+            CREATE TABLE IF NOT EXISTS "PaymentItems" (
+                "Id" TEXT PRIMARY KEY NOT NULL,
+                "CreatedAt" INTEGER NOT NULL,
+                "UpdatedAt" INTEGER NOT NULL,
+                "SyncState" INTEGER NOT NULL DEFAULT 0,
+                "IsDeleted" INTEGER NOT NULL DEFAULT 0,
+                "PaymentId" TEXT NOT NULL,
+                "CategoryId" TEXT NOT NULL DEFAULT '',
+                "CategoryName" TEXT NOT NULL DEFAULT '',
+                "CatalogItemId" TEXT NULL,
+                "ItemName" TEXT NOT NULL,
+                "Quantity" INTEGER NOT NULL DEFAULT 1,
+                "UnitPrice" TEXT NOT NULL DEFAULT '0',
+                "LineTotal" TEXT NOT NULL DEFAULT '0',
+                "Note" TEXT NOT NULL DEFAULT ''
+            );
+            """);
+        db.Execute("CREATE INDEX IF NOT EXISTS \"IX_PaymentItems_PaymentId\" ON \"PaymentItems\" (\"PaymentId\");");
+
+        db.Execute("""
+            CREATE TABLE IF NOT EXISTS "Disbursements" (
+                "Id" TEXT PRIMARY KEY NOT NULL,
+                "CreatedAt" INTEGER NOT NULL,
+                "UpdatedAt" INTEGER NOT NULL,
+                "SyncState" INTEGER NOT NULL DEFAULT 0,
+                "IsDeleted" INTEGER NOT NULL DEFAULT 0,
+                "RoomId" TEXT NOT NULL,
+                "SectionId" TEXT NOT NULL,
+                "SectionName" TEXT NOT NULL DEFAULT '',
+                "Type" INTEGER NOT NULL DEFAULT 1,
+                "PayeeName" TEXT NOT NULL,
+                "PayeeStudentIdentity" TEXT NULL,
+                "Reason" TEXT NOT NULL DEFAULT '',
+                "Amount" TEXT NOT NULL DEFAULT '0',
+                "PaymentMode" TEXT NOT NULL DEFAULT 'Cash',
+                "ReferenceNumber" TEXT NULL,
+                "LocalProofPath" TEXT NULL,
+                "RemoteProofUrl" TEXT NULL,
+                "Status" INTEGER NOT NULL DEFAULT 0,
+                "ApprovedByUserId" TEXT NULL,
+                "ApprovedAt" INTEGER NULL,
+                "VoidReason" TEXT NULL,
+                "VoidedAt" INTEGER NULL,
+                "LinkedPaymentId" TEXT NULL,
+                "ActorUserId" TEXT NOT NULL DEFAULT '',
+                "ActorName" TEXT NOT NULL DEFAULT '',
+                "ActorRole" INTEGER NOT NULL DEFAULT 0
+            );
+            """);
+        db.Execute("CREATE INDEX IF NOT EXISTS \"IX_Disbursements_RoomId\" ON \"Disbursements\" (\"RoomId\");");
+
+        db.Execute("""
+            CREATE TABLE IF NOT EXISTS "ChangeLogs" (
+                "Id" TEXT PRIMARY KEY NOT NULL,
+                "RoomId" TEXT NULL,
+                "OrgId" TEXT NULL,
+                "EntityType" TEXT NOT NULL,
+                "EntityId" TEXT NOT NULL,
+                "Operation" INTEGER NOT NULL DEFAULT 0,
+                "BeforeJson" TEXT NOT NULL DEFAULT '',
+                "AfterJson" TEXT NOT NULL DEFAULT '',
+                "ChangedFields" TEXT NOT NULL DEFAULT '',
+                "Summary" TEXT NOT NULL DEFAULT '',
+                "ActorUserId" TEXT NOT NULL DEFAULT '',
+                "ActorName" TEXT NOT NULL DEFAULT '',
+                "ActorRole" INTEGER NOT NULL DEFAULT 0,
+                "DeviceInfo" TEXT NOT NULL DEFAULT '',
+                "PrevHash" TEXT NOT NULL DEFAULT 'GENESIS',
+                "RowHash" TEXT NOT NULL DEFAULT '',
+                "CreatedAt" INTEGER NOT NULL
+            );
+            """);
+        db.Execute("CREATE INDEX IF NOT EXISTS \"IX_ChangeLogs_RoomId\" ON \"ChangeLogs\" (\"RoomId\");");
+        db.Execute("CREATE INDEX IF NOT EXISTS \"IX_ChangeLogs_CreatedAt\" ON \"ChangeLogs\" (\"CreatedAt\");");
+
+        db.Execute("""
+            CREATE TABLE IF NOT EXISTS "ReconciliationPeriods" (
+                "Id" TEXT PRIMARY KEY NOT NULL,
+                "CreatedAt" INTEGER NOT NULL,
+                "UpdatedAt" INTEGER NOT NULL,
+                "SyncState" INTEGER NOT NULL DEFAULT 0,
+                "IsDeleted" INTEGER NOT NULL DEFAULT 0,
+                "RoomId" TEXT NOT NULL,
+                "Label" TEXT NOT NULL,
+                "PeriodStartTicks" INTEGER NOT NULL,
+                "PeriodEndTicks" INTEGER NOT NULL,
+                "OpeningBalance" TEXT NOT NULL DEFAULT '0',
+                "ExpectedIn" TEXT NOT NULL DEFAULT '0',
+                "ExpensesOut" TEXT NOT NULL DEFAULT '0',
+                "DisbursementsOut" TEXT NOT NULL DEFAULT '0',
+                "CountedCash" TEXT NOT NULL DEFAULT '0',
+                "Variance" TEXT NOT NULL DEFAULT '0',
+                "CarryForwardBalance" TEXT NOT NULL DEFAULT '0',
+                "ClosedByUserId" TEXT NOT NULL DEFAULT '',
+                "ClosedByName" TEXT NOT NULL DEFAULT '',
+                "Notes" TEXT NOT NULL DEFAULT ''
             );
             """);
     }

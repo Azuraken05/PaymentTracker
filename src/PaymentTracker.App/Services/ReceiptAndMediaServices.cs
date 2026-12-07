@@ -61,7 +61,8 @@ public sealed class SkiaReceiptRendererService : IReceiptRendererService
     public byte[] RenderPaymentReceiptPng(Payment payment, Room room)
     {
         const int width = 960;
-        const int height = 1480;
+        var extraRows = payment.Items is { Count: > 0 } ? payment.Items.Count * 42 : 0;
+        var height = 1480 + extraRows;
         using var surface = SKSurface.Create(new SKImageInfo(width, height));
         var canvas = surface.Canvas;
         canvas.Clear(SKColor.Parse("#F8FAFC"));
@@ -133,7 +134,18 @@ public sealed class SkiaReceiptRendererService : IReceiptRendererService
             DrawRow(canvas, "Student No.", payment.StudentNumber, 90, width - 90, ref y, labelFont, labelPaint, monoFont, monoPaint);
         }
         DrawRow(canvas, "Folder", payment.SectionName, 90, width - 90, ref y, labelFont, labelPaint, subFont, subPaint);
-        DrawRow(canvas, "Purpose", payment.Purpose, 90, width - 90, ref y, labelFont, labelPaint, subFont, subPaint);
+        if (payment.Items is { Count: > 0 })
+        {
+            foreach (var item in payment.Items)
+            {
+                var itemLabel = string.IsNullOrWhiteSpace(item.CategoryName) ? "Item" : item.CategoryName;
+                DrawRow(canvas, itemLabel, $"{item.ItemName} x{item.Quantity} — {CurrencyFormatter.FormatPhp(item.LineTotal)}", 90, width - 90, ref y, labelFont, labelPaint, subFont, subPaint);
+            }
+        }
+        else
+        {
+            DrawRow(canvas, "Purpose", payment.Purpose, 90, width - 90, ref y, labelFont, labelPaint, subFont, subPaint);
+        }
         DrawRow(canvas, "Mode", payment.PaymentMode, 90, width - 90, ref y, labelFont, labelPaint, subFont, subPaint);
 
         var hasProof = !string.IsNullOrWhiteSpace(payment.LocalProofPath) || !string.IsNullOrWhiteSpace(payment.RemoteProofUrl);

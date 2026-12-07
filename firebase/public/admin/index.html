@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>QR Payment Tracker — Firebase Admin Console</title>
+  <title>Two-Tier Admin Console — QR Payment Tracker</title>
   <link rel="icon" type="image/png" href="/logo.png?v=2" />
   <link rel="apple-touch-icon" href="/logo.png?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,500,0,0&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/admin/styles.css" />
+  <link rel="stylesheet" href="/admin/styles.css?v=5" />
 </head>
 <body>
   <!-- Login View -->
@@ -18,229 +18,279 @@
       <div class="brand-row">
         <img src="/logo.png?v=2" alt="QR Payment Tracker Logo" width="52" height="52" style="border-radius:14px;" />
         <div>
-          <h1>Ledger Admin Console</h1>
-          <p class="muted">Firebase Auth + Cloudinary Management</p>
+          <h1>Admin Console</h1>
+          <p class="muted">Platform Operator &amp; Org Co-Admin Portal</p>
         </div>
       </div>
       <form id="login-form" class="stack">
         <label class="field">
-          <span>Admin Email</span>
-          <input type="email" id="login-email" placeholder="you@domain.com" required />
+          <span>Admin Username / Email</span>
+          <input type="text" id="login-email" placeholder="admin or coadmin@school.edu.ph" required />
         </label>
         <label class="field">
           <span>Password</span>
           <input type="password" id="login-password" placeholder="Enter Firebase password" required />
         </label>
-        <label class="checkbox-row">
-          <input type="checkbox" id="bootstrap-admin" />
-          <span>First-time setup: claim administrator access for this Firebase account</span>
-        </label>
         <div id="login-error" class="error-banner hidden"></div>
         <button type="submit" class="btn btn-primary">Sign In with Firebase</button>
       </form>
       <p class="muted small" style="margin-top:14px;">
-        Project: <code>payment-tracker-qr</code> · <a href="/" style="color:var(--accent);font-weight:600;">Open Laptop Web App</a>
+        Project: <code>payment-tracker-qr</code> · <a href="/" style="color:var(--accent);font-weight:600;">Open Officer Web App</a>
       </p>
     </div>
   </div>
 
-  <!-- Main Shell -->
+  <!-- 403 Forbidden View -->
+  <div id="forbidden-screen" class="forbidden-box stack hidden">
+    <span class="material-symbols-rounded" style="font-size:48px;color:var(--danger);margin:0 auto;">gpp_bad</span>
+    <h2 style="margin:0;">403 — Not Authorized</h2>
+    <p class="muted" id="forbidden-msg">Your account does not hold Platform Admin or Org Co-Admin privileges.</p>
+    <div class="row-gap" style="justify-content:center;">
+      <button type="button" class="btn btn-secondary" id="forbidden-signout">Sign Out</button>
+    </div>
+  </div>
+
+  <!-- Two-Tier Main Shell -->
   <div id="app-shell" class="app-shell hidden">
-    <aside class="sidebar">
+    <aside class="sidebar platform-rail" id="admin-sidebar">
       <div class="sidebar-header">
-        <img src="/logo.png?v=2" alt="Logo" width="40" height="40" style="border-radius:10px;" />
+        <img id="sidebar-logo" src="/logo.png?v=2" alt="Logo" width="40" height="40" style="border-radius:10px;object-fit:cover;" />
         <div>
-          <div class="brand-title">Ledger Admin</div>
-          <div class="muted small" id="admin-identity">Firebase Admin</div>
+          <div class="brand-title" id="sidebar-title">Platform Operator</div>
+          <div class="muted small" id="admin-identity">Signed-in Admin</div>
         </div>
       </div>
 
-      <nav class="nav-list">
-        <button class="nav-item active" data-tab="overview">
-          <span class="material-symbols-rounded">analytics</span>
-          <span>Overview</span>
-        </button>
-        <button class="nav-item" data-tab="users">
-          <span class="material-symbols-rounded">group</span>
-          <span>Users &amp; Promos</span>
-        </button>
-        <button class="nav-item" data-tab="licenses">
-          <span class="material-symbols-rounded">verified</span>
-          <span>Campus Licenses</span>
-        </button>
-        <button class="nav-item" data-tab="entitlements">
-          <span class="material-symbols-rounded">workspace_premium</span>
-          <span>Billing &amp; Plans</span>
-        </button>
-        <button class="nav-item" data-tab="rooms">
-          <span class="material-symbols-rounded">folder_open</span>
-          <span>Online Rooms Status</span>
-        </button>
+      <!-- Platform Admin Rail Items -->
+      <nav class="nav-list hidden" id="nav-platform">
+        <button class="nav-item active" data-tab="plat-orgs"><span class="material-symbols-rounded">domain</span><span>All Orgs</span></button>
+        <button class="nav-item" data-tab="plat-licenses"><span class="material-symbols-rounded">verified</span><span>Licenses &amp; Seats</span></button>
+        <button class="nav-item" data-tab="plat-users"><span class="material-symbols-rounded">manage_accounts</span><span>Global Users</span></button>
+        <button class="nav-item" data-tab="plat-billing"><span class="material-symbols-rounded">payments</span><span>Platform Billing</span></button>
+        <button class="nav-item" data-tab="plat-metrics"><span class="material-symbols-rounded">monitoring</span><span>Platform Metrics</span></button>
+      </nav>
+
+      <!-- Org Co-Admin Rail Items -->
+      <nav class="nav-list hidden" id="nav-org">
+        <button class="nav-item active" data-tab="org-overview"><span class="material-symbols-rounded">analytics</span><span>Org Overview</span></button>
+        <button class="nav-item" data-tab="org-members"><span class="material-symbols-rounded">groups</span><span>Admit List &amp; Org Users</span></button>
+        <button class="nav-item" data-tab="org-policy"><span class="material-symbols-rounded">badge</span><span>Identity Format Policy</span></button>
+        <button class="nav-item" data-tab="org-catalog"><span class="material-symbols-rounded">category</span><span>Category Catalog</span></button>
+        <button class="nav-item" data-tab="org-branding"><span class="material-symbols-rounded">tune</span><span>Org Branding</span></button>
+        <button class="nav-item" data-tab="org-tracker"><span class="material-symbols-rounded">fact_check</span><span>Org Change History</span></button>
       </nav>
 
       <div class="sidebar-footer">
-        <a href="/" class="btn btn-accent full-width" style="text-decoration:none;">
-          <span class="material-symbols-rounded">laptop_windows</span>
-          <span>Open Web App</span>
+        <button type="button" id="btn-switch-platform" class="btn btn-secondary full-width hidden">
+          <span class="material-symbols-rounded">admin_panel_settings</span><span>Platform Console</span>
+        </button>
+        <button type="button" id="btn-switch-org" class="btn btn-accent full-width hidden">
+          <span class="material-symbols-rounded">apartment</span><span>Org Console</span>
+        </button>
+        <a href="/" class="btn btn-secondary full-width" style="text-decoration:none;">
+          <span class="material-symbols-rounded">laptop_windows</span><span>Officer Web App</span>
         </a>
         <button id="theme-toggle-btn" class="btn btn-secondary full-width">
-          <span class="material-symbols-rounded">palette</span>
-          <span>Toggle Dark Mode</span>
+          <span class="material-symbols-rounded">palette</span><span>Toggle Dark Mode</span>
         </button>
         <button id="logout-btn" class="btn btn-secondary full-width">
-          <span class="material-symbols-rounded">logout</span>
-          <span>Sign Out</span>
+          <span class="material-symbols-rounded">logout</span><span>Sign Out</span>
         </button>
       </div>
     </aside>
 
     <main class="main-content">
-      <!-- Overview -->
-      <section id="tab-overview" class="tab-panel">
+      <div id="tier-banner" class="tier-banner platform">
+        <span id="tier-banner-left">Tier A · Platform Operator</span>
+        <span class="mono small" id="tier-banner-right"></span>
+      </div>
+
+      <!-- Platform: All Orgs -->
+      <section id="tab-plat-orgs" class="tab-panel hidden">
         <div class="page-header">
-          <h2>System Overview</h2>
-          <button id="refresh-overview-btn" class="btn btn-secondary">
-            <span class="material-symbols-rounded">refresh</span>
-            <span>Refresh</span>
-          </button>
+          <div><h2 style="margin:0;">All Organizations</h2><div class="muted small">Cross-org governance, license status, Co-Admin assignment &amp; drill-down</div></div>
+          <button id="btn-plat-refresh" class="btn btn-secondary">Refresh</button>
         </div>
-
-        <div class="info-banner">
-          <span class="material-symbols-rounded">cloud_done</span>
-          <span>Firebase Auth &amp; Cloudinary Proof Upload active. Ledger records currently remain local on each device until online DB sync is enabled.</span>
+        <div class="card" style="margin-bottom:16px;">
+          <h3 style="margin-top:0;">Create / Provision Organization</h3>
+          <form id="plat-org-form" class="form-grid">
+            <label class="field"><span>Organization Name</span><input type="text" id="po-name" placeholder="e.g., STI College Gensan" required /></label>
+            <label class="field"><span>Email Domains (CSV)</span><input type="text" id="po-domains" placeholder="sti.edu.ph, gensan.sti.edu.ph" /></label>
+            <label class="field"><span>Seats</span><input type="number" id="po-seats" value="250" min="1" /></label>
+            <label class="field"><span>Assign Co-Admin Email (optional)</span><input type="email" id="po-coadmin" placeholder="coadmin@sti.edu.ph" /></label>
+            <div class="form-actions"><button type="submit" class="btn btn-accent">Create Org</button></div>
+          </form>
         </div>
-
-        <div class="kpi-grid" id="kpi-grid"></div>
+        <div class="card">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Organization</th><th>Domains</th><th>Seats</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody id="plat-orgs-body"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
-      <!-- Users -->
-      <section id="tab-users" class="tab-panel hidden">
+      <!-- Platform: Licenses & Seats -->
+      <section id="tab-plat-licenses" class="tab-panel hidden">
+        <div class="page-header"><h2 style="margin:0;">Campus Licenses &amp; Seats</h2></div>
+        <div class="card" style="margin-bottom:16px;">
+          <h3 style="margin-top:0;">Issue / Update Org License</h3>
+          <form id="org-license-form" class="form-grid">
+            <label class="field"><span>Organization Name</span><input type="text" id="lic-org" required /></label>
+            <label class="field"><span>Email Domain</span><input type="text" id="lic-domain" required /></label>
+            <label class="field"><span>Contact Email</span><input type="email" id="lic-contact" /></label>
+            <label class="field"><span>Max Seats</span><input type="number" id="lic-seats" value="250" min="1" /></label>
+            <label class="field"><span>Duration (Days, 0 = Perpetual)</span><input type="number" id="lic-days" value="180" min="0" /></label>
+            <label class="field"><span>Invoice / Notes</span><input type="text" id="lic-notes" /></label>
+            <div class="form-actions"><button type="submit" class="btn btn-accent">Save License</button></div>
+          </form>
+        </div>
+        <div class="card"><div class="table-wrap"><table><thead><tr><th>Organization</th><th>Domain</th><th>Seats</th><th>Status</th><th>Notes</th><th>Actions</th></tr></thead><tbody id="licenses-body"></tbody></table></div></div>
+      </section>
+
+      <!-- Platform: Global Users -->
+      <section id="tab-plat-users" class="tab-panel hidden">
         <div class="page-header">
-          <h2>Firebase Users &amp; Promo Grants</h2>
+          <div><h2 style="margin:0;">Global Firebase Users</h2><div class="muted small">Cross-domain user directory · Edit, Assign Roles, Grant Promos, Suspend or Delete permanently</div></div>
           <div class="search-row">
-            <input type="search" id="user-search-input" placeholder="Search by name or email..." />
+            <input type="search" id="user-search-input" placeholder="Search across all domains..." />
             <button id="user-search-btn" class="btn btn-primary">Search</button>
           </div>
         </div>
-        <div class="card">
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Email</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody id="users-body"></tbody>
-            </table>
-          </div>
-        </div>
+        <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Status / Role</th><th>Actions</th></tr></thead><tbody id="users-body"></tbody></table></div></div>
       </section>
 
-      <!-- Campus / Org Licenses -->
-      <section id="tab-licenses" class="tab-panel hidden">
-        <div class="page-header">
-          <h2>Campus &amp; Organization Licenses</h2>
-        </div>
+      <!-- Platform: Billing & Promos -->
+      <section id="tab-plat-billing" class="tab-panel hidden">
+        <div class="page-header"><h2 style="margin:0;">Platform Billing &amp; Promo Entitlements</h2></div>
+        <div class="card"><div class="table-wrap"><table><thead><tr><th>User Email</th><th>Scope</th><th>Plan</th><th>Source</th><th>Notes</th><th>Granted</th></tr></thead><tbody id="entitlements-body"></tbody></table></div></div>
+      </section>
 
-        <div class="card">
-          <h3>Issue / Update Org License (Domain Auto-Provisioning)</h3>
-          <form id="org-license-form" class="form-grid">
-            <label class="field">
-              <span>Organization Name</span>
-              <input type="text" id="lic-org" placeholder="e.g., STI College" required />
+      <!-- Platform: Metrics -->
+      <section id="tab-plat-metrics" class="tab-panel hidden">
+        <div class="page-header"><h2 style="margin:0;">Platform-Wide Metrics</h2></div>
+        <div class="kpi-grid" id="plat-kpi-grid"></div>
+      </section>
+
+      <!-- Org: Overview -->
+      <section id="tab-org-overview" class="tab-panel hidden">
+        <div class="page-header"><h2 id="org-ov-title" style="margin:0;">Organization Overview</h2></div>
+        <div class="kpi-grid" id="org-kpi-grid"></div>
+      </section>
+
+      <!-- Org: Admit List & Org Users -->
+      <section id="tab-org-members" class="tab-panel hidden">
+        <div class="page-header">
+          <div><h2 style="margin:0;">Admit List &amp; Org Users</h2><div class="muted small" id="org-mem-sub">Scoped strictly to your organization</div></div>
+          <span class="pill ok mono" id="seat-counter-pill">0 / 250 seats</span>
+        </div>
+        <div class="card" style="margin-bottom:16px;">
+          <h3 style="margin-top:0;">Add Organization Member</h3>
+          <form id="member-add-form" class="form-grid">
+            <label class="field"><span>Full Name</span><input type="text" id="mem-name" required /></label>
+            <label class="field"><span>Email</span><input type="email" id="mem-email" required /></label>
+            <label class="field"><span>Org Role</span>
+              <select id="mem-role">
+                <option value="OfficerApproved">OfficerApproved</option>
+                <option value="Pending">Pending</option>
+                <option value="Banned">Banned</option>
+              </select>
             </label>
-            <label class="field">
-              <span>Email Domain</span>
-              <input type="text" id="lic-domain" placeholder="e.g., sti.edu.ph" required />
-            </label>
-            <label class="field">
-              <span>Contact Email</span>
-              <input type="email" id="lic-contact" placeholder="treasury@sti.edu.ph" />
-            </label>
-            <label class="field">
-              <span>Max Seats</span>
-              <input type="number" id="lic-seats" value="250" min="1" />
-            </label>
-            <label class="field">
-              <span>Duration (Days, 0 = Perpetual)</span>
-              <input type="number" id="lic-days" value="180" min="0" />
-            </label>
-            <label class="field">
-              <span>Invoice / Notes (GCash/Maya/PO Ref)</span>
-              <input type="text" id="lic-notes" placeholder="INV-2026-001" />
-            </label>
-            <div class="form-actions">
-              <button type="submit" class="btn btn-accent">Save Campus License</button>
-            </div>
+            <div class="form-actions"><button type="submit" class="btn btn-accent">Add Member</button></div>
           </form>
         </div>
+        <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Org Role</th><th>Actions</th></tr></thead><tbody id="members-body"></tbody></table></div></div>
+      </section>
 
-        <div class="card" style="margin-top:16px;">
-          <h3>Active &amp; Historical Org Licenses</h3>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Organization</th>
-                  <th>Domain</th>
-                  <th>Seats</th>
-                  <th>Status</th>
-                  <th>Notes</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody id="licenses-body"></tbody>
-            </table>
+      <!-- Org: Identity Policy -->
+      <section id="tab-org-policy" class="tab-panel hidden">
+        <div class="page-header"><h2 style="margin:0;">Configurable Identity Format Policy</h2></div>
+        <div class="card stack">
+          <form id="policy-form" class="form-grid">
+            <label class="field"><span>Field Label</span><input type="text" id="pol-label" required /></label>
+            <label class="field"><span>Optional Prefix</span><input type="text" id="pol-prefix" /></label>
+            <label class="field"><span>Body Length</span><input type="number" id="pol-len" min="0" max="32" /></label>
+            <label class="field"><span>Character Set</span><select id="pol-charset"><option value="Digits">Digits (0-9)</option><option value="Alnum">Alphanumeric</option></select></label>
+            <label class="field"><span>Regex Override</span><input type="text" id="pol-regex" /></label>
+            <label class="field"><span>Example Preview</span><input type="text" id="pol-example" /></label>
+            <label class="checkbox-row"><input type="checkbox" id="pol-required" /><span>Require ID on every receipt</span></label>
+            <div class="form-actions"><button type="submit" class="btn btn-accent">Save Identity Policy</button></div>
+          </form>
+          <div id="policy-save-msg" class="info-banner hidden"></div>
+          <div style="border-top:1px solid var(--outline);padding-top:14px;">
+            <div class="row-gap">
+              <input type="text" id="pol-test-input" placeholder="Test sample ID..." style="min-width:240px;" />
+              <button type="button" class="btn btn-secondary" id="pol-test-btn">Test ID</button>
+              <span id="pol-test-result" class="small"></span>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- Entitlements -->
-      <section id="tab-entitlements" class="tab-panel hidden">
+      <!-- Org: Category Catalog -->
+      <section id="tab-org-catalog" class="tab-panel hidden">
         <div class="page-header">
-          <h2>Firestore Promo &amp; Plan Entitlements</h2>
+          <h2 style="margin:0;">Category &amp; Item Catalog</h2>
+          <button type="button" class="btn btn-accent" id="cat-save-all-btn">Publish Catalog to Org</button>
         </div>
-        <div class="card">
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>User Email</th>
-                  <th>Scope</th>
-                  <th>Plan</th>
-                  <th>Source</th>
-                  <th>Notes</th>
-                  <th>Granted</th>
-                </tr>
-              </thead>
-              <tbody id="entitlements-body"></tbody>
-            </table>
+        <div class="card" style="margin-bottom:16px;">
+          <form id="cat-add-form" class="row-gap">
+            <input type="text" id="cat-new-name" placeholder="New Category (e.g., Props)" required style="min-width:240px;" />
+            <button type="submit" class="btn btn-primary">Add Category</button>
+          </form>
+        </div>
+        <div id="catalog-save-msg" class="info-banner hidden"></div>
+        <div id="catalog-list" class="stack"></div>
+      </section>
+
+      <!-- Org: Branding -->
+      <section id="tab-org-branding" class="tab-panel hidden">
+        <div class="page-header"><h2 style="margin:0;">Organization Branding</h2></div>
+        <div class="card stack">
+          <div class="preview-card" id="branding-preview">
+            <img id="br-prev-logo" src="/logo.png?v=2" alt="Org Logo" width="52" height="52" style="border-radius:12px;background:#fff;object-fit:cover;" />
+            <div><div id="br-prev-name" style="font-size:18px;font-weight:700;">Org</div><div id="br-prev-sub" style="opacity:0.9;font-size:13px;">Subtitle</div></div>
           </div>
+          <form id="branding-form" class="form-grid">
+            <label class="field"><span>Organization Name</span><input type="text" id="br-name" required /></label>
+            <label class="field"><span>Subtitle</span><input type="text" id="br-sub" /></label>
+            <label class="field"><span>Logo URL</span><input type="text" id="br-logo" /></label>
+            <label class="field"><span>Primary Color Hex</span><input type="text" id="br-color" /></label>
+            <label class="field"><span>Email Domains (CSV)</span><input type="text" id="br-domains" /></label>
+            <div class="form-actions"><button type="submit" class="btn btn-accent">Save Branding</button></div>
+          </form>
+          <div id="branding-save-msg" class="info-banner hidden"></div>
         </div>
       </section>
 
-      <!-- Online Rooms -->
-      <section id="tab-rooms" class="tab-panel hidden">
+      <!-- Org: Change History -->
+      <section id="tab-org-tracker" class="tab-panel hidden">
         <div class="page-header">
-          <h2>Online Ledger Rooms</h2>
+          <h2 style="margin:0;">Org Change History</h2>
+          <div class="row-gap">
+            <button type="button" class="btn btn-primary btn-sm" id="adm-verify-chain">Verify Hash Chain</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="adm-export-tracker">Export CSV</button>
+          </div>
         </div>
-        <div class="card">
-          <p>
-            The mobile and web apps currently operate in <strong>Local Storage Ledger</strong> mode with
-            <strong>Firebase Authentication</strong> and <strong>Cloudinary Proof Image Storage</strong>.
-            Multi-device Firestore room synchronization will appear here when enabled in a future phase.
-          </p>
-          <p class="muted small">
-            Cloudinary Cloud: <code>mwl6kszh</code> · Preset: <code>payment_proofs_unsigned</code>
-          </p>
+        <div id="adm-chain-banner" class="info-banner hidden"></div>
+        <div class="card" style="margin-bottom:14px;">
+          <div class="row-gap">
+            <select id="adm-trk-op"><option value="All">All Operations</option><option value="Create">Create</option><option value="Update">Update</option><option value="Delete">Delete</option><option value="Read">Read</option></select>
+            <input type="search" id="adm-trk-search" placeholder="Search entity, actor, fields..." style="flex:1;min-width:220px;" />
+            <button type="button" class="btn btn-secondary" id="adm-trk-refresh">Refresh</button>
+          </div>
         </div>
+        <div id="adm-tracker-list" class="stack"></div>
       </section>
     </main>
   </div>
 
-  <script type="module" src="/admin/app.js"></script>
+  <!-- Admin Modal Overlay -->
+  <div id="adm-modal-root" class="modal-backdrop hidden">
+    <div id="adm-modal-body" class="modal-card stack"></div>
+  </div>
+
+  <script type="module" src="/admin/app.js?v=5"></script>
 </body>
 </html>

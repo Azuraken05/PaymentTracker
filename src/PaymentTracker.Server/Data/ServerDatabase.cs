@@ -157,6 +157,62 @@ public sealed class ServerDatabase
                         Notes TEXT NOT NULL DEFAULT '',
                         CreatedAt INTEGER NOT NULL
                     );
+
+                    CREATE TABLE IF NOT EXISTS Orgs (
+                        Id TEXT PRIMARY KEY NOT NULL,
+                        Name TEXT NOT NULL,
+                        Subtitle TEXT NOT NULL DEFAULT '',
+                        LogoUrl TEXT NOT NULL DEFAULT '',
+                        PrimaryColorHex TEXT NOT NULL DEFAULT '#047857',
+                        LicenseStatus INTEGER NOT NULL DEFAULT 0,
+                        Seats INTEGER NOT NULL DEFAULT 250,
+                        SeatsUsed INTEGER NOT NULL DEFAULT 0,
+                        EmailDomains TEXT NOT NULL DEFAULT '',
+                        OwnerUserId TEXT NOT NULL DEFAULT '',
+                        IdentityPolicyJson TEXT NULL,
+                        CatalogJson TEXT NULL,
+                        IsDeleted INTEGER NOT NULL DEFAULT 0,
+                        CreatedAt INTEGER NOT NULL,
+                        UpdatedAt INTEGER NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS OrgMembers (
+                        Id TEXT PRIMARY KEY NOT NULL,
+                        OrgId TEXT NOT NULL,
+                        UserId TEXT NOT NULL,
+                        UserName TEXT NOT NULL,
+                        UserEmail TEXT NOT NULL,
+                        Role INTEGER NOT NULL DEFAULT 2,
+                        IsSuspended INTEGER NOT NULL DEFAULT 0,
+                        ApprovedBy TEXT NULL,
+                        ApprovedAt INTEGER NULL,
+                        IsDeleted INTEGER NOT NULL DEFAULT 0,
+                        CreatedAt INTEGER NOT NULL,
+                        UpdatedAt INTEGER NOT NULL,
+                        UNIQUE(OrgId, UserEmail)
+                    );
+                    CREATE INDEX IF NOT EXISTS IX_ServerOrgMembers_User ON OrgMembers(UserId, IsDeleted);
+
+                    CREATE TABLE IF NOT EXISTS ChangeLogs (
+                        Id TEXT PRIMARY KEY NOT NULL,
+                        Seq INTEGER NOT NULL,
+                        OrgId TEXT NULL,
+                        RoomId TEXT NULL,
+                        EntityType TEXT NOT NULL,
+                        EntityId TEXT NOT NULL,
+                        Operation TEXT NOT NULL,
+                        BeforeJson TEXT NOT NULL DEFAULT '',
+                        AfterJson TEXT NOT NULL DEFAULT '',
+                        ChangedFields TEXT NOT NULL DEFAULT '',
+                        ActorUserId TEXT NOT NULL DEFAULT '',
+                        ActorName TEXT NOT NULL DEFAULT '',
+                        ActorRole TEXT NOT NULL DEFAULT '',
+                        Reason TEXT NULL,
+                        PrevHash TEXT NOT NULL DEFAULT 'GENESIS',
+                        RowHash TEXT NOT NULL DEFAULT '',
+                        CreatedAt INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS IX_ServerChangeLogs_Org ON ChangeLogs(OrgId, CreatedAt);
                     """;
                 await ddl.ExecuteNonQueryAsync(ct);
             }

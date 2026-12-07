@@ -1,0 +1,91 @@
+@page "/"
+@inject ILocalWorkspaceStore Store
+@inject ISessionService Session
+@inject LedgerWorkspaceService Workspace
+
+<div class="pt-stack">
+    <div class="pt-between">
+        <div>
+            <h1 style="margin:0;">@(room?.Name ?? "Dashboard")</h1>
+            <div class="small muted">Real-time ledger, cash-in vs cash-out, and alerts</div>
+        </div>
+        <div class="pt-row">
+            <a href="/ledger" class="pt-btn pt-btn-accent">Open Ledger</a>
+            <a href="/scan" class="pt-btn pt-btn-secondary">Verify QR</a>
+        </div>
+    </div>
+
+    <div class="pt-grid">
+        <StatCard Label="Gross Collected" Value="@CurrencyFormatter.FormatPhp(analytics.TotalIn)" Icon="account_balance_wallet" Subtitle="Active receipts" />
+        <StatCard Label="Expenses + Releases" Value="@CurrencyFormatter.FormatPhp(analytics.TotalExpenses + analytics.TotalDisbursements)" Icon="trending_down" Subtitle="Total cash out" />
+        <StatCard Label="Net Balance" Value="@CurrencyFormatter.FormatPhp(analytics.NetBalance)" Icon="verified" Subtitle="In minus out" />
+        <StatCard Label="Cash On Hand" Value="@CurrencyFormatter.FormatPhp(cashOnHand)" Icon="savings" Subtitle="Collector expected cash" />
+    </div>
+
+    @if (reminders.Count > 0)
+    {
+        <div class="pt-card pt-stack">
+            <div class="pt-row"><MaterialIcon Name="notifications" Style="color:var(--warning);" /><strong>Actionable Reminders</strong></div>
+            @foreach (var alert in reminders)
+            {
+                <div class="pt-between">
+                    <div>
+                        <strong>@alert.Title</strong>
+                        <div class="small muted">@alert.Detail</div>
+                    </div>
+                    <span class="pt-pill @(alert.Severity == "Error" ? "bad" : "warn")">@alert.Severity</span>
+                </div>
+            }
+        </div>
+    }
+
+    <div class="pt-two-pane">
+        <CashFlowBarChart Points="@analytics.DailySeries" />
+        <div class="pt-card pt-stack">
+            <strong>Collections by Category</strong>
+            @if (analytics.ByCategory.Count == 0)
+            {
+                <div class="muted small">Record multi-item receipts to see category breakdowns.</div>
+            }
+            else
+            {
+                <div class="pt-table-wrap">
+                    <table class="pt-table">
+                        <thead><tr><th>Category</th><th>Total</th></tr></thead>
+                        <tbody>
+                            @foreach (var slice in analytics.ByCategory)
+                            {
+                                <tr>
+                                    <td>@slice.CategoryName</td>
+                                    <td class="mono" style="font-weight:700;">@CurrencyFormatter.FormatPhp(slice.TotalAmount)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private Room? room;
+    private FinancialAnalyticsSnapshot analytics = new(0m, 0m, 0m, 0m, [], []);
+    private decimal cashOnHand;
+    private IReadOnlyList<ReminderAlert> reminders = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        room = await Workspace.EnsureDefaultPersonalRoomAsync();
+        var pays = await Store.GetPaymentsByRoomAsync(room.Id);
+        var exps = await Store.GetExpensesByRoomAsync(room.Id);
+        var disbs = await Store.GetDisbursementsByRoomAsync(room.Id);
+        var turns = await Store.GetTurnoversByRoomAsync(room.Id);
+        var secs = await Store.GetSectionsAsync(room.Id);
+        var items = await Store.GetPaymentItemsByRoomAsync(room.Id);
+
+        analytics = FinancialAnalyticsService.ComputeRoomAnalytics(pays, exps, disbs, items, 7);
+        cashOnHand = CashTurnoverService.CalculateCollectorCashOnHand(room.Id, Session.Current.UserId, pays, exps, turns, disbs);
+        reminders = ReminderService.BuildRoomReminders(secs, disbs, 0);
+    }
+}

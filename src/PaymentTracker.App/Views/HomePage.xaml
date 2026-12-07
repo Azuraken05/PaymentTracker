@@ -28,30 +28,6 @@
                     </Border>
                 </Grid>
 
-                <!-- Guest Mode Banner -->
-                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding ShowGuestBanner}" Padding="14">
-                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                        <VerticalStackLayout Spacing="2">
-                            <Label Text="Guest mode: data is stored only on this phone. Create a free account to back up and share with officers."
-                                   FontSize="13" />
-                        </VerticalStackLayout>
-                        <Button Grid.Column="1"
-                                Text="Upgrade"
-                                Style="{DynamicResource AccentButton}"
-                                HeightRequest="36"
-                                FontSize="12"
-                                Command="{Binding UpgradeFromGuestCommand}" />
-                        <Button Grid.Column="2"
-                                Text="{x:Static design:Icons.Close}"
-                                FontFamily="MaterialSymbols"
-                                FontSize="16"
-                                WidthRequest="36"
-                                HeightRequest="36"
-                                Style="{DynamicResource SecondaryButton}"
-                                Command="{Binding DismissGuestBannerCommand}" />
-                    </Grid>
-                </Border>
-
                 <!-- Hero Clock Card -->
                 <Border Style="{DynamicResource HeroCard}">
                     <Border.GestureRecognizers>

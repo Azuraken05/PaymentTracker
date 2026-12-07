@@ -21,18 +21,7 @@ public partial class WelcomeViewModel : BaseViewModel
     }
 
     [RelayCommand]
-    private async Task ContinueAsGuestAsync()
-    {
-        await RunBusyAsync("Setting up local workspace...", async () =>
-        {
-            await _session.StartGuestAsync();
-            await _workspace.EnsureGuestWorkspaceAsync();
-            SwitchRootToShell(_services);
-        }, "All records stay on this device only");
-    }
-
-    [RelayCommand]
-    private async Task GoToSignInAsync()
+    private Task GoToSignInAsync()
     {
         var window = Application.Current?.Windows.FirstOrDefault();
         if (window is not null)
@@ -40,6 +29,7 @@ public partial class WelcomeViewModel : BaseViewModel
             var authPage = _services.GetRequiredService<Views.AuthPage>();
             window.Page = new NavigationPage(authPage);
         }
+        return Task.CompletedTask;
     }
 }
 
@@ -47,13 +37,11 @@ public partial class AuthViewModel : BaseViewModel
 {
     private readonly ICloudApi _cloudApi;
     private readonly ISessionService _session;
-    private readonly AccountUpgradeService _upgradeService;
     private readonly SyncEngine _syncEngine;
     private readonly CloudOptions _cloudOptions;
     private readonly IServiceProvider _services;
 
     [ObservableProperty] private bool _isRegisterMode;
-    [ObservableProperty] private bool _isUpgradingFromGuest;
     [ObservableProperty] private string _fullName = string.Empty;
     [ObservableProperty] private string _email = string.Empty;
     [ObservableProperty] private string _password = string.Empty;
@@ -73,29 +61,21 @@ public partial class AuthViewModel : BaseViewModel
         CloudBackendMode.CustomServer => _cloudOptions.BaseUrl,
         _ => "Simulated Cloud"
     };
-    public string HeaderTitle => IsUpgradingFromGuest
-        ? "Create Account & Keep Data"
-        : (IsRegisterMode ? "Create Free Account" : "Welcome Back");
-    public string HeaderSubtitle => IsUpgradingFromGuest
-        ? "Keep your local receipts and folders synced with your new cloud account."
-        : (IsRegisterMode
-            ? "Set up your officer profile for tamper-proof QR receipts."
-            : "Sign in to access your ledger and cloud proof backups.");
-    public string SubmitButtonText => IsUpgradingFromGuest
-        ? "Create Account & Migrate"
-        : (IsRegisterMode ? "Create Free Account" : "Sign In");
+    public string HeaderTitle => IsRegisterMode ? "Create Free Account" : "Welcome Back";
+    public string HeaderSubtitle => IsRegisterMode
+        ? "Set up your verified officer profile for tamper-proof QR receipts."
+        : "Sign in to access your offline-ready ledger and cloud sync.";
+    public string SubmitButtonText => IsRegisterMode ? "Create Free Account" : "Sign In";
 
     public AuthViewModel(
         ICloudApi cloudApi,
         ISessionService session,
-        AccountUpgradeService upgradeService,
         SyncEngine syncEngine,
         CloudOptions cloudOptions,
         IServiceProvider services)
     {
         _cloudApi = cloudApi;
         _session = session;
-        _upgradeService = upgradeService;
         _syncEngine = syncEngine;
         _cloudOptions = cloudOptions;
         _services = services;
@@ -154,15 +134,6 @@ public partial class AuthViewModel : BaseViewModel
     partial void OnErrorMessageChanged(string value) => OnPropertyChanged(nameof(HasError));
     partial void OnIsRegisterModeChanged(bool value)
     {
-        OnPropertyChanged(nameof(IsSignInMode));
-        OnPropertyChanged(nameof(HeaderTitle));
-        OnPropertyChanged(nameof(HeaderSubtitle));
-        OnPropertyChanged(nameof(SubmitButtonText));
-    }
-
-    partial void OnIsUpgradingFromGuestChanged(bool value)
-    {
-        if (value) IsRegisterMode = true;
         OnPropertyChanged(nameof(IsSignInMode));
         OnPropertyChanged(nameof(HeaderTitle));
         OnPropertyChanged(nameof(HeaderSubtitle));
@@ -240,11 +211,6 @@ public partial class AuthViewModel : BaseViewModel
 
             await _session.SetCloudSessionAsync(result);
 
-            if (IsUpgradingFromGuest)
-            {
-                await _upgradeService.MigrateGuestWorkspaceToCloudAsync(Password);
-            }
-
             if ((IsRegisterMode || _cloudOptions.IsFirebase) && !result.EmailVerified)
             {
                 if (!IsRegisterMode && _cloudOptions.IsFirebase)
@@ -252,10 +218,17 @@ public partial class AuthViewModel : BaseViewModel
                     _ = _cloudApi.ResendVerificationEmailAsync();
                 }
                 var window = Application.Current?.Windows.FirstOrDefault();
-                if (window?.Page is NavigationPage nav)
+                if (window is not null)
                 {
                     var verifyPage = _services.GetRequiredService<Views.EmailVerificationPage>();
-                    await nav.PushAsync(verifyPage);
+                    if (window.Page is NavigationPage nav)
+                    {
+                        await nav.PushAsync(verifyPage);
+                    }
+                    else
+                    {
+                        window.Page = new NavigationPage(verifyPage);
+                    }
                     return;
                 }
             }
@@ -278,11 +251,6 @@ public partial class AuthViewModel : BaseViewModel
     [RelayCommand]
     private void BackToWelcome()
     {
-        if (IsUpgradingFromGuest)
-        {
-            SwitchRootToShell(_services);
-            return;
-        }
         var window = Application.Current?.Windows.FirstOrDefault();
         if (window is not null)
         {

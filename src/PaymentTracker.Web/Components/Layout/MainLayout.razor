@@ -1,0 +1,310 @@
+@inherits LayoutComponentBase
+@inject ISessionService Session
+@inject SyncEngine Sync
+@inject ICloudApi CloudApi
+@inject CloudOptions CloudOpts
+@inject NavigationManager Nav
+
+@if (!Session.Current.IsAuthenticated || !Session.Current.EmailVerified)
+{
+    <div class="pt-auth-page">
+        <div class="pt-auth-box">
+            <div class="pt-brand-center">
+                <img src="_content/PaymentTracker.Shared.UI/img/logo.png" alt="QR Payment Tracker" class="pt-logo-img" />
+                <div>
+                    <h1 style="margin:0;font-size:22px;letter-spacing:-0.02em;">QR Payment Tracker</h1>
+                    <p class="muted small" style="margin:4px 0 8px;">Verified Sign-In · Student Ledger &amp; QR Portal</p>
+                </div>
+                <button type="button" class="pt-backend-chip" @onclick="CycleBackend" title="Switch cloud backend">
+                    <MaterialIcon Name="cloud" Style="font-size:15px;" />
+                    <span>Backend: @BackendLabel</span>
+                </button>
+            </div>
+
+            @if (!pendingVerify)
+            {
+                <div class="pt-seg-track">
+                    <button type="button" class="pt-seg-btn @(!isRegister ? "active" : "")" @onclick="() => SwitchMode(false)">Sign In</button>
+                    <button type="button" class="pt-seg-btn @(isRegister ? "active" : "")" @onclick="() => SwitchMode(true)">Create Account</button>
+                </div>
+
+                <form @onsubmit="SubmitAuthAsync" @onsubmit:preventDefault="true">
+                    @if (isRegister)
+                    {
+                        <div class="pt-field">
+                            <label class="pt-field-label">Full Name</label>
+                            <div class="pt-input-wrap">
+                                <span class="pt-input-icon" style="display:inline-flex;"><MaterialIcon Name="person" Style="font-size:18px;" /></span>
+                                <input class="pt-input" @bind="fullName" placeholder="e.g., Maria Clara" autocomplete="name" />
+                            </div>
+                        </div>
+                    }
+
+                    <div class="pt-field">
+                        <label class="pt-field-label">Email Address</label>
+                        <div class="pt-input-wrap">
+                            <span class="pt-input-icon" style="display:inline-flex;"><MaterialIcon Name="mail" Style="font-size:18px;" /></span>
+                            <input class="pt-input" type="email" @bind="email" placeholder="officer@school.edu.ph" autocomplete="email" />
+                        </div>
+                    </div>
+
+                    <div class="pt-field">
+                        <div class="pt-between">
+                            <label class="pt-field-label">Password</label>
+                            @if (!isRegister)
+                            {
+                                <button type="button" class="pt-link-btn" @onclick="ForgotPasswordAsync" disabled="@busy">Forgot password?</button>
+                            }
+                        </div>
+                        <div class="pt-input-wrap">
+                            <span class="pt-input-icon" style="display:inline-flex;"><MaterialIcon Name="lock" Style="font-size:18px;" /></span>
+                            <input class="pt-input" type="@(showPassword ? "text" : "password")" @bind="password" placeholder="Min 8 chars (A-Z, a-z, 0-9)" autocomplete="@(isRegister ? "new-password" : "current-password")" />
+                            <button type="button" class="pt-eye-btn" @onclick="() => showPassword = !showPassword" aria-label="Toggle password visibility">
+                                <MaterialIcon Name="@(showPassword ? "visibility_off" : "visibility")" Style="font-size:18px;" />
+                            </button>
+                        </div>
+                    </div>
+
+                    @if (isRegister)
+                    {
+                        <div class="pt-field">
+                            <label class="pt-field-label">Confirm Password</label>
+                            <div class="pt-input-wrap">
+                                <span class="pt-input-icon" style="display:inline-flex;"><MaterialIcon Name="lock" Style="font-size:18px;" /></span>
+                                <input class="pt-input" type="@(showPassword ? "text" : "password")" @bind="confirmPassword" placeholder="Re-enter password" autocomplete="new-password" />
+                            </div>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(authError))
+                    {
+                        <div class="pt-alert err">@authError</div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(authNotice))
+                    {
+                        <div class="pt-alert ok">@authNotice</div>
+                    }
+
+                    <button type="submit" class="pt-btn pt-btn-primary" style="width:100%;justify-content:center;margin-top:14px;padding:11px 16px;" disabled="@busy">
+                        @(busy ? "Authenticating..." : (isRegister ? "Create Verified Account" : "Sign In"))
+                    </button>
+                </form>
+
+                <p class="small muted" style="margin:14px 0 0;text-align:center;">
+                    Microsoft / Entra school domains automatically verify without extra verification mail.
+                </p>
+            }
+            else
+            {
+                <div class="pt-stack">
+                    <h3 style="margin:0;">Verify Your Email</h3>
+                    <p class="muted small" style="margin:0;">
+                        Open the verification link sent to <strong>@Session.Current.Email</strong>@(CloudApi.IsSimulated ? " (or enter code 123456 in Simulated mode)" : ""):
+                    </p>
+                    @if (CloudApi.IsSimulated)
+                    {
+                        <input class="pt-input mono" @bind="verifyCode" placeholder="123456" />
+                    }
+                    @if (!string.IsNullOrWhiteSpace(authError))
+                    {
+                        <div class="pt-alert err">@authError</div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(authNotice))
+                    {
+                        <div class="pt-alert ok">@authNotice</div>
+                    }
+                    <button type="button" class="pt-btn pt-btn-primary" style="justify-content:center;" @onclick="VerifyAsync" disabled="@busy">Verify Email &amp; Enter</button>
+                    <div class="pt-between">
+                        <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="ResendVerificationAsync" disabled="@busy">Resend Email</button>
+                        <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="() => pendingVerify = false">Back</button>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+else
+{
+    <div class="pt-shell">
+        <aside class="pt-rail">
+            <div class="pt-rail-brand">
+                <img src="_content/PaymentTracker.Shared.UI/img/logo.png" alt="Logo" class="pt-rail-logo" />
+                <div>
+                    <div style="font-weight:700;">Payment Tracker</div>
+                    <div class="small muted">@Session.Current.DisplayName</div>
+                </div>
+            </div>
+
+            <NavLink class="pt-nav-link" href="/" Match="NavLinkMatch.All"><MaterialIcon Name="home" /><span>Dashboard</span></NavLink>
+            <NavLink class="pt-nav-link" href="/ledger"><MaterialIcon Name="ledger" /><span>Ledger</span></NavLink>
+            <NavLink class="pt-nav-link" href="/scan"><MaterialIcon Name="qr_code_scanner" /><span>Verify QR</span></NavLink>
+            <NavLink class="pt-nav-link" href="/cash"><MaterialIcon Name="savings" /><span>Cash Count</span></NavLink>
+            <NavLink class="pt-nav-link" href="/tracker"><MaterialIcon Name="fact_check" /><span>CRUD Tracker</span></NavLink>
+            <NavLink class="pt-nav-link" href="/student"><MaterialIcon Name="badge" /><span>Student Self-View</span></NavLink>
+            <NavLink class="pt-nav-link" href="/settings"><MaterialIcon Name="tune" /><span>Settings</span></NavLink>
+
+            <div style="margin-top:auto;" class="pt-stack">
+                <div class="pt-pill @(Session.Current.Connectivity == ConnectivityState.Online ? "ok" : "warn")">
+                    @Session.Current.Connectivity
+                </div>
+                <button class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="SignOutAsync">
+                    <MaterialIcon Name="logout" /><span>Sign Out</span>
+                </button>
+            </div>
+        </aside>
+
+        <main class="pt-main">
+            @Body
+        </main>
+
+        <nav class="pt-bottom-bar">
+            <NavLink class="pt-nav-link" href="/" Match="NavLinkMatch.All" style="width:auto;padding:8px;"><MaterialIcon Name="home" /></NavLink>
+            <NavLink class="pt-nav-link" href="/ledger" style="width:auto;padding:8px;"><MaterialIcon Name="ledger" /></NavLink>
+            <NavLink class="pt-nav-link" href="/scan" style="width:auto;padding:8px;"><MaterialIcon Name="qr_code_scanner" /></NavLink>
+            <NavLink class="pt-nav-link" href="/tracker" style="width:auto;padding:8px;"><MaterialIcon Name="fact_check" /></NavLink>
+            <NavLink class="pt-nav-link" href="/settings" style="width:auto;padding:8px;"><MaterialIcon Name="tune" /></NavLink>
+        </nav>
+    </div>
+}
+
+@code {
+    private bool isRegister;
+    private bool pendingVerify;
+    private bool busy;
+    private bool showPassword;
+    private string fullName = string.Empty;
+    private string email = string.Empty;
+    private string password = string.Empty;
+    private string confirmPassword = string.Empty;
+    private string verifyCode = "123456";
+    private string authError = string.Empty;
+    private string authNotice = string.Empty;
+
+    private string BackendLabel => CloudOpts.EffectiveMode.ToString();
+
+    private void SwitchMode(bool register)
+    {
+        isRegister = register;
+        authError = string.Empty;
+        authNotice = string.Empty;
+    }
+
+    private void CycleBackend()
+    {
+        CloudOpts.PreferredMode = CloudOpts.PreferredMode == CloudBackendMode.Simulated
+            ? CloudBackendMode.Firebase
+            : CloudBackendMode.Simulated;
+    }
+
+    private async Task SubmitAuthAsync()
+    {
+        authError = string.Empty;
+        authNotice = string.Empty;
+        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
+        {
+            authError = "Please enter a valid email address.";
+            return;
+        }
+        if (isRegister)
+        {
+            if (string.IsNullOrWhiteSpace(fullName))
+            {
+                authError = "Please enter your full name.";
+                return;
+            }
+            if (password != confirmPassword)
+            {
+                authError = "Passwords do not match.";
+                return;
+            }
+        }
+        busy = true;
+        try
+        {
+            var res = isRegister
+                ? await CloudApi.RegisterAsync(fullName.Trim(), email.Trim(), password)
+                : await CloudApi.LoginAsync(email.Trim(), password);
+            if (!res.Success)
+            {
+                authError = res.ErrorMessage ?? "Authentication failed.";
+                return;
+            }
+            await Session.SetCloudSessionAsync(res);
+            if (!res.EmailVerified)
+            {
+                pendingVerify = true;
+                return;
+            }
+            await Sync.SynchronizeAsync(true);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task ForgotPasswordAsync()
+    {
+        authError = string.Empty;
+        authNotice = string.Empty;
+        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
+        {
+            authError = "Enter your email address first to reset your password.";
+            return;
+        }
+        busy = true;
+        try
+        {
+            var sent = await CloudApi.ForgotPasswordAsync(email.Trim());
+            if (sent)
+                authNotice = "Password reset link sent to your email.";
+            else
+                authError = "Could not send password reset email.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task ResendVerificationAsync()
+    {
+        authError = string.Empty;
+        authNotice = string.Empty;
+        busy = true;
+        try
+        {
+            var sent = await CloudApi.ResendVerificationEmailAsync();
+            if (sent)
+                authNotice = "Verification email resent.";
+            else
+                authError = "Could not resend verification email right now.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task VerifyAsync()
+    {
+        authError = string.Empty;
+        var ok = await CloudApi.VerifyEmailAsync(Session.Current.Email, CloudApi.IsSimulated ? verifyCode : "FIREBASE_LINK");
+        if (!ok)
+        {
+            authError = "Email is not verified yet.";
+            return;
+        }
+        await Session.SetCloudSessionAsync(new AuthResult(
+            true, Session.Current.UserId, Session.Current.DisplayName, Session.Current.Email, true,
+            await Session.GetAccessTokenAsync(), await Session.GetRefreshTokenAsync()));
+        pendingVerify = false;
+        await Sync.SynchronizeAsync(true);
+    }
+
+    private async Task SignOutAsync()
+    {
+        await Session.SignOutAsync();
+        Nav.NavigateTo("/");
+    }
+}

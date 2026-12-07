@@ -11,7 +11,10 @@
     </ContentPage.Resources>
     <Grid RowDefinitions="Auto,*">
         <VerticalStackLayout Padding="16,12,16,8" Spacing="10">
-            <Label Text="Audit Trail" Style="{DynamicResource PageTitleLabel}" />
+            <Grid ColumnDefinitions="*,Auto">
+                <Label Text="Audit Trail" Style="{DynamicResource PageTitleLabel}" VerticalTextAlignment="Center" />
+                <Button Grid.Column="1" Text="CRUD Tracker" Style="{DynamicResource AccentButton}" HeightRequest="38" Command="{Binding OpenCrudTrackerCommand}" />
+            </Grid>
 
             <Border Style="{DynamicResource InputFieldBorder}" Padding="8,0">
                 <SearchBar Placeholder="Search logs, receipt #, or officer..." Text="{Binding SearchQuery}" />

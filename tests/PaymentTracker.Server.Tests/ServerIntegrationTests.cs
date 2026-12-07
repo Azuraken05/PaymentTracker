@@ -54,18 +54,17 @@ internal sealed class TestSession : ISessionService
     private string? _access;
     private string? _refresh;
 
-    public UserSessionState Current { get; private set; } = new(AccountMode.Cloud, "", "", "", false, null, false);
+    public UserSessionState Current { get; private set; } = new(ConnectivityState.Online, "", "", "", false, null, false);
     public event EventHandler<UserSessionState>? SessionChanged;
 
     public Task InitializeAsync() => Task.CompletedTask;
-    public Task StartGuestAsync() => Task.CompletedTask;
 
     public Task SetCloudSessionAsync(AuthResult auth, string? activeRoomId = null)
     {
         _access = auth.AccessToken;
         _refresh = auth.RefreshToken;
         Current = new UserSessionState(
-            AccountMode.Cloud,
+            ConnectivityState.Online,
             auth.UserId ?? "",
             auth.DisplayName ?? "",
             auth.Email ?? "",
@@ -82,6 +81,8 @@ internal sealed class TestSession : ISessionService
         Current = Current with { ActiveRoomId = roomId };
         return Task.CompletedTask;
     }
+    public void SetConnectivity(ConnectivityState connectivity) => Current = Current with { Connectivity = connectivity };
+    public void SetActiveOrg(string? orgId, OrgRole? role) => Current = Current with { ActiveOrgId = orgId, OrgRole = role };
 
     public Task<string?> GetAccessTokenAsync() => Task.FromResult(_access);
     public Task<string?> GetRefreshTokenAsync() => Task.FromResult(_refresh);

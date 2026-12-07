@@ -81,4 +81,16 @@ public static class Icons
     public const string AttachMoney = "\ue227";
     public const string CreditCard = "\ue8a1";
     public const string SwapHoriz = "\ue8d4";
+    public const string Category = "\ue574";
+    public const string AdminPanel = "\uef3d";
+    public const string Policy = "\uea17";
+    public const string Difference = "\ueb7d";
+    public const string Analytics = "\uef3e";
+    public const string Notifications = "\ue7f4";
+    public const string Groups = "\uf233";
+    public const string Outbound = "\ue1ca";
+    public const string Dashboard = "\ue871";
+    public const string Inventory = "\ue179";
+    public const string AccountBalance = "\ue84f";
+    public const string BalanceWallet = "\ue850";
 }

@@ -1,0 +1,101 @@
+@page "/"
+@page "/admin/org/overview"
+@inject ILocalWorkspaceStore Store
+@inject ISessionService Session
+@inject AdminOrgCoordinator OrgCoord
+@inject NavigationManager Nav
+
+@if (Session.Current.IsPlatformAdmin && !Session.Current.IsCoAdmin && string.IsNullOrWhiteSpace(Session.Current.ActingOrgId))
+{
+    <div class="pt-card muted">Redirecting to Platform Operator Console...</div>
+}
+else if (org is null || !AdminUserGuardRails.CanAccessOrg(Session.Current.IsPlatformAdmin, Session.Current.IsCoAdmin, Session.Current.ActiveOrgId, org.Id))
+{
+    <NotAuthorizedPanel Message="403 Forbidden: You do not have access to this organization." />
+}
+else
+{
+    <div class="pt-stack">
+        <div class="pt-between">
+            <div>
+                <h1 style="margin:0;">@org.Name</h1>
+                <div class="small muted">@org.Subtitle</div>
+            </div>
+            <span class="pt-pill ok">@org.LicenseStatus · @members.Count(m => m.Role != OrgRole.Banned) / @org.Seats Seats</span>
+        </div>
+
+        <div class="pt-grid">
+            <StatCard Label="Org Gross In" Value="@CurrencyFormatter.FormatPhp(totalIn)" Icon="account_balance_wallet" />
+            <StatCard Label="Org Expenses" Value="@CurrencyFormatter.FormatPhp(totalExp)" Icon="trending_down" />
+            <StatCard Label="Org Cash Releases" Value="@CurrencyFormatter.FormatPhp(totalDisb)" Icon="outbound" />
+            <StatCard Label="Active Rooms" Value="@rooms.Count.ToString()" Icon="folder_open" Subtitle="@($"{members.Count(m => m.Role == OrgRole.Pending)} pending approval")" />
+        </div>
+
+        <CashFlowBarChart Title="Org Cash In vs Cash Out" Points="@series" />
+
+        <div class="pt-card pt-stack">
+            <strong>Rooms Under @org.Name</strong>
+            <div class="pt-table-wrap">
+                <table class="pt-table">
+                    <thead><tr><th>Room Name</th><th>Key</th><th>Owner</th><th>Status</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in rooms)
+                        {
+                            <tr>
+                                <td><strong>@r.Name</strong></td>
+                                <td class="mono small">@r.RoomKey</td>
+                                <td>@r.OwnerName</td>
+                                <td><span class="pt-pill @(r.IsArchived ? "warn" : "ok")">@(r.IsArchived ? "Archived" : "Active")</span></td>
+                            </tr>
+                        }
+                        @if (rooms.Count == 0)
+                        {
+                            <tr><td colspan="4" class="muted">No rooms synced under this org yet.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private Org? org;
+    private List<Room> rooms = [];
+    private List<OrgMember> members = [];
+    private decimal totalIn, totalExp, totalDisb;
+    private IReadOnlyList<DailyCashPoint> series = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Session.Current.IsPlatformAdmin && !Session.Current.IsCoAdmin && string.IsNullOrWhiteSpace(Session.Current.ActingOrgId))
+        {
+            Nav.NavigateTo("/admin/platform/orgs");
+            return;
+        }
+
+        org = await OrgCoord.GetTargetOrgAsync();
+        if (org is null) return;
+
+        members = (await Store.GetOrgMembersAsync(org.Id)).ToList();
+        rooms = (await Store.GetRoomsAsync()).Where(r => !r.IsDeleted && (string.IsNullOrWhiteSpace(r.OrgId) || r.OrgId == org.Id)).ToList();
+
+        var pays = new List<Payment>();
+        var exps = new List<Expense>();
+        var disbs = new List<Disbursement>();
+        var items = new List<PaymentItem>();
+        foreach (var r in rooms)
+        {
+            pays.AddRange(await Store.GetPaymentsByRoomAsync(r.Id));
+            exps.AddRange(await Store.GetExpensesByRoomAsync(r.Id));
+            disbs.AddRange(await Store.GetDisbursementsByRoomAsync(r.Id));
+            items.AddRange(await Store.GetPaymentItemsByRoomAsync(r.Id));
+        }
+
+        var snap = FinancialAnalyticsService.ComputeRoomAnalytics(pays, exps, disbs, items, 7);
+        totalIn = snap.TotalIn;
+        totalExp = snap.TotalExpenses;
+        totalDisb = snap.TotalDisbursements;
+        series = snap.DailySeries;
+    }
+}

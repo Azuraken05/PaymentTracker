@@ -14,7 +14,8 @@ public sealed record AuthenticatedUserRecord(
     string Email,
     bool EmailVerified,
     bool IsAdmin,
-    bool IsSuspended);
+    bool IsSuspended,
+    string? CoAdminOrgId = null);
 
 public sealed class JwtTokenService
 {
@@ -39,9 +40,27 @@ public sealed class JwtTokenService
             new(JwtRegisteredClaimNames.Sub, user.Id),
             new(ClaimTypes.NameIdentifier, user.Id),
             new(JwtRegisteredClaimNames.Email, user.Email),
-            new(ClaimTypes.Name, user.FullName),
-            new(ClaimTypes.Role, user.IsAdmin ? "Admin" : "User")
+            new(ClaimTypes.Name, user.FullName)
         };
+
+        if (user.IsAdmin)
+        {
+            claims.Add(new(ClaimTypes.Role, "Admin"));
+            claims.Add(new(ClaimTypes.Role, AdminTierPolicy.PlatformAdminRole));
+            claims.Add(new(AdminTierPolicy.RoleClaimType, AdminTierPolicy.PlatformAdminRole));
+        }
+
+        if (!string.IsNullOrWhiteSpace(user.CoAdminOrgId))
+        {
+            claims.Add(new(ClaimTypes.Role, AdminTierPolicy.CoAdminRole));
+            claims.Add(new(AdminTierPolicy.RoleClaimType, AdminTierPolicy.CoAdminRole));
+            claims.Add(new(AdminTierPolicy.OrgIdClaimType, user.CoAdminOrgId));
+        }
+
+        if (!user.IsAdmin && string.IsNullOrWhiteSpace(user.CoAdminOrgId))
+        {
+            claims.Add(new(ClaimTypes.Role, "User"));
+        }
 
         var creds = new SigningCredentials(_signingKey, SecurityAlgorithms.HmacSha256);
         var token = new JwtSecurityToken(
@@ -69,4 +88,26 @@ public sealed class JwtTokenService
     public static string? GetUserId(ClaimsPrincipal principal) =>
         principal.FindFirstValue(ClaimTypes.NameIdentifier) ??
         principal.FindFirstValue(JwtRegisteredClaimNames.Sub);
+
+    public static string? GetEmail(ClaimsPrincipal principal) =>
+        principal.FindFirstValue(ClaimTypes.Email) ??
+        principal.FindFirstValue(JwtRegisteredClaimNames.Email);
+
+    public static string? GetUserName(ClaimsPrincipal principal) =>
+        principal.FindFirstValue(ClaimTypes.Name);
+
+    public static bool IsPlatformAdmin(ClaimsPrincipal principal) =>
+        principal.HasClaim(AdminTierPolicy.RoleClaimType, AdminTierPolicy.PlatformAdminRole) ||
+        principal.HasClaim(ClaimTypes.Role, AdminTierPolicy.PlatformAdminRole);
+
+    public static bool IsCoAdmin(ClaimsPrincipal principal) =>
+        (principal.HasClaim(AdminTierPolicy.RoleClaimType, AdminTierPolicy.CoAdminRole) ||
+         principal.HasClaim(ClaimTypes.Role, AdminTierPolicy.CoAdminRole)) &&
+        !string.IsNullOrWhiteSpace(GetOrgId(principal));
+
+    public static string? GetOrgId(ClaimsPrincipal principal) =>
+        principal.FindFirstValue(AdminTierPolicy.OrgIdClaimType);
+
+    public static bool CanAccessOrg(ClaimsPrincipal principal, string orgId) =>
+        AdminUserGuardRails.CanAccessOrg(IsPlatformAdmin(principal), IsCoAdmin(principal), GetOrgId(principal), orgId);
 }

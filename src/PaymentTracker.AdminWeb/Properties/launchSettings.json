@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "PaymentTracker.AdminWeb": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:45583;http://localhost:45585"
+    }
+  }
+}

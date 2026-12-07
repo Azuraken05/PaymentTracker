@@ -36,15 +36,20 @@ public sealed class LedgerWorkspaceService
 
     public static string SecretKeyForRoom(string roomId) => $"room_signing_secret_{roomId}";
 
-    public async Task<Room> EnsureGuestWorkspaceAsync()
+    public async Task<Room> EnsureDefaultPersonalRoomAsync()
     {
-        var rooms = await _store.GetRoomsAsync();
-        var guestRoom = rooms.FirstOrDefault(r => !r.IsDeleted && r.IsLocalWorkspace);
-        if (guestRoom is not null)
+        if (!_session.Current.IsAuthenticated || string.IsNullOrWhiteSpace(_session.Current.UserId))
         {
-            await EnsureRoomSecretExistsAsync(guestRoom.Id);
-            await _session.SetActiveRoomIdAsync(guestRoom.Id);
-            return guestRoom;
+            throw new DomainRuleException("Authentication is required before opening a ledger.");
+        }
+
+        var rooms = await _store.GetRoomsAsync();
+        var existing = rooms.FirstOrDefault(r => !r.IsDeleted);
+        if (existing is not null)
+        {
+            await EnsureRoomSecretExistsAsync(existing.Id);
+            await _session.SetActiveRoomIdAsync(existing.Id);
+            return existing;
         }
 
         var now = DateTime.UtcNow.Ticks;
@@ -52,22 +57,23 @@ public sealed class LedgerWorkspaceService
         var secret = RoomSecurityService.GenerateSigningSecretHex();
         await _secretStore.SetAsync(SecretKeyForRoom(roomId), secret);
 
-        guestRoom = new Room
+        var room = new Room
         {
             Id = roomId,
             Name = "Personal Ledger",
-            OrganizationSubtitle = "Local Device Workspace",
+            OrganizationSubtitle = "Primary Workspace",
             RoomKey = RoomSecurityService.GenerateRoomKey(),
             OwnerUserId = _session.Current.UserId,
             OwnerName = _session.Current.DisplayName,
+            OrgId = _session.Current.ActiveOrgId,
             RequireApproval = false,
-            IsLocalWorkspace = true,
+            IsLocalWorkspace = false,
             CreatedAt = now,
             UpdatedAt = now,
-            SyncState = SyncState.LocalOnly
+            SyncState = InitialSyncStateForUser()
         };
 
-        await _store.UpsertRoomAsync(guestRoom);
+        await _store.UpsertRoomAsync(room);
         await _store.UpsertMemberAsync(new RoomMember
         {
             RoomId = roomId,
@@ -80,11 +86,21 @@ public sealed class LedgerWorkspaceService
             JoinedAt = now,
             CreatedAt = now,
             UpdatedAt = now,
-            SyncState = SyncState.LocalOnly
+            SyncState = InitialSyncStateForUser()
         });
 
+        await AppendChangeLogInternalAsync(room, RoomRole.Owner, "Room", room.Id, ChangeOperation.Create, null, room, $"Created workspace \"{room.Name}\"");
         await _session.SetActiveRoomIdAsync(roomId);
-        return guestRoom;
+        return room;
+    }
+
+    private SyncState InitialSyncStateForUser() =>
+        _session.Current.Connectivity == ConnectivityState.Online ? SyncState.Pending : SyncState.Pending;
+
+    public async Task<IdentityFormatPolicy> GetEffectiveIdentityPolicyAsync(Room room)
+    {
+        var policy = await _store.GetIdentityPolicyAsync(room.OrgId, room.Id);
+        return policy ?? IdentityFormatPolicy.CreateDefaultSti(room.OrgId, room.Id);
     }
 
     public async Task<string> EnsureRoomSecretExistsAsync(string roomId)
@@ -102,7 +118,9 @@ public sealed class LedgerWorkspaceService
 
     public async Task<RoomRole> GetCurrentUserRoleAsync(Room room)
     {
-        if (room.IsLocalWorkspace || _session.Current.Mode == AccountMode.Guest)
+        if (_session.Current.OrgRole == OrgRole.CoAdmin &&
+            !string.IsNullOrWhiteSpace(room.OrgId) &&
+            string.Equals(room.OrgId, _session.Current.ActiveOrgId, StringComparison.Ordinal))
         {
             return RoomRole.Owner;
         }
@@ -116,6 +134,11 @@ public sealed class LedgerWorkspaceService
 
     public async Task<(Room Room, RoomRole Role)> RequireWriteAccessAsync(string roomId, bool ownerOnly = false)
     {
+        if (!_session.Current.IsAuthenticated || string.IsNullOrWhiteSpace(_session.Current.UserId))
+        {
+            throw new DomainRuleException("You must sign in with a verified account before modifying ledger data.");
+        }
+
         var room = await _store.GetRoomAsync(roomId)
                    ?? throw new DomainRuleException("Active room was not found.");
 
@@ -134,11 +157,11 @@ public sealed class LedgerWorkspaceService
             throw new DomainRuleException("Auditors have read-only access in this room.");
         }
 
-        if (_session.Current.Mode == AccountMode.Cloud && !room.IsLocalWorkspace)
+        if (!room.IsLocalWorkspace)
         {
             var entitlements = await _store.GetEntitlementsAsync();
             var allRooms = await _store.GetRoomsAsync();
-            if (_featureGate.IsRoomOverLimitReadOnly(_session.Current.Mode, entitlements, room, allRooms))
+            if (_featureGate.IsRoomOverLimitReadOnly(entitlements, room, allRooms))
             {
                 throw new DomainRuleException(
                     "This room is temporarily read-only because your Free plan is limited to 2 active cloud rooms.",
@@ -307,7 +330,8 @@ public sealed class LedgerWorkspaceService
             throw new DomainRuleException($"Payment mode \"{paymentMode}\" is disabled in this room.");
         }
 
-        var (snValid, normalizedSn, snErr) = PaymentValidationHelper.ValidateAndNormalizeStudentNumber(rawStudentNumber);
+        var policy = await GetEffectiveIdentityPolicyAsync(room);
+        var (snValid, normalizedSn, snErr) = PaymentValidationHelper.ValidateAndNormalizeIdentity(rawStudentNumber, policy);
         if (!snValid)
         {
             throw new DomainRuleException(snErr!);
@@ -366,6 +390,7 @@ public sealed class LedgerWorkspaceService
 
         await _store.UpsertPaymentAsync(payment);
         await EnqueueIfCloudAsync(room, "Payment", payment.Id, SyncOperation.Upsert, payment);
+        await AppendChangeLogInternalAsync(room, role, "Payment", payment.Id, ChangeOperation.Create, null, payment, $"Created receipt {payment.ReceiptNo} ({CurrencyFormatter.FormatPhp(payment.Amount)})");
 
         var action = string.IsNullOrWhiteSpace(payment.DuplicateOverrideReason)
             ? AuditActions.PaymentRecorded
@@ -480,7 +505,8 @@ public sealed class LedgerWorkspaceService
             throw new DomainRuleException("An edit reason is required.");
         }
 
-        var (snValid, normalizedSn, snErr) = PaymentValidationHelper.ValidateAndNormalizeStudentNumber(rawStudentNumber);
+        var policy = await GetEffectiveIdentityPolicyAsync(room);
+        var (snValid, normalizedSn, snErr) = PaymentValidationHelper.ValidateAndNormalizeIdentity(rawStudentNumber, policy);
         if (!snValid)
         {
             throw new DomainRuleException(snErr!);
@@ -601,6 +627,7 @@ public sealed class LedgerWorkspaceService
 
         await _store.UpsertPaymentAsync(payment);
         await EnqueueIfCloudAsync(room, "Payment", payment.Id, SyncOperation.Void, payment);
+        await AppendChangeLogInternalAsync(room, role, "Payment", payment.Id, ChangeOperation.Update, null, payment, $"Voided receipt {payment.ReceiptNo}");
 
         await AppendAuditAsync(
             room,
@@ -717,7 +744,8 @@ public sealed class LedgerWorkspaceService
             throw new DomainRuleException("First and last name are required.");
         }
 
-        var (snValid, normalizedSn, snErr) = PaymentValidationHelper.ValidateAndNormalizeStudentNumber(rawStudentNumber);
+        var policy = await GetEffectiveIdentityPolicyAsync(room);
+        var (snValid, normalizedSn, snErr) = PaymentValidationHelper.ValidateAndNormalizeIdentity(rawStudentNumber, policy);
         if (!snValid)
         {
             throw new DomainRuleException(snErr!);
@@ -773,23 +801,20 @@ public sealed class LedgerWorkspaceService
         string note)
     {
         var (room, role) = await RequireWriteAccessAsync(roomId);
-        var isGuest = _session.Current.Mode == AccountMode.Guest || room.IsLocalWorkspace;
-        if (!isGuest)
+        var entitlements = await _store.GetEntitlementsAsync();
+        var gate = _featureGate.Check(Feature.CashTurnoverApproval, entitlements, room);
+        if (!gate.IsAllowed)
         {
-            var entitlements = await _store.GetEntitlementsAsync();
-            var gate = _featureGate.Check(Feature.CashTurnoverApproval, _session.Current.Mode, entitlements, room);
-            if (!gate.IsAllowed)
-            {
-                throw new DomainRuleException(gate.Message ?? "Account required.", gate);
-            }
+            throw new DomainRuleException(gate.Message ?? "Account required.", gate);
         }
 
         var payments = await _store.GetPaymentsByRoomAsync(roomId);
         var expenses = await _store.GetExpensesByRoomAsync(roomId);
+        var disbursements = await _store.GetDisbursementsByRoomAsync(roomId);
         var turnovers = await _store.GetTurnoversByRoomAsync(roomId);
 
         var collectorId = _session.Current.UserId;
-        var expected = CashTurnoverService.CalculateCollectorCashOnHand(roomId, collectorId, payments, expenses, turnovers);
+        var expected = CashTurnoverService.CalculateCollectorCashOnHand(roomId, collectorId, payments, expenses, turnovers, disbursements);
         var counted = CashTurnoverService.SumDenominations(denominations);
         var variance = counted - expected;
 
@@ -812,7 +837,7 @@ public sealed class LedgerWorkspaceService
             DenominationsJson = CashTurnoverService.SerializeDenominations(denominations),
             PaymentIdsJson = JsonSerializer.Serialize(paymentIds),
             Note = note?.Trim() ?? string.Empty,
-            Status = isGuest ? TurnoverStatus.ClosedDaySnapshot : TurnoverStatus.Submitted,
+            Status = role == RoomRole.Owner ? TurnoverStatus.ClosedDaySnapshot : TurnoverStatus.Submitted,
             CreatedAt = now,
             UpdatedAt = now,
             SyncState = InitialSyncState(room)
@@ -833,7 +858,7 @@ public sealed class LedgerWorkspaceService
             await EnqueueIfCloudAsync(room, "Payment", p.Id, SyncOperation.Upsert, p);
         }
 
-        var action = isGuest ? AuditActions.CashDayClosed : AuditActions.CashTurnoverSubmitted;
+        var action = role == RoomRole.Owner ? AuditActions.CashDayClosed : AuditActions.CashTurnoverSubmitted;
         await AppendAuditAsync(
             room,
             role,
@@ -841,7 +866,7 @@ public sealed class LedgerWorkspaceService
             null,
             room.Name,
             turnover.SlipNo,
-            $"{(isGuest ? "Closed day cash count" : "Submitted cash turnover")} {turnover.SlipNo}: Counted {CurrencyFormatter.FormatPhp(counted)} vs Expected {CurrencyFormatter.FormatPhp(expected)} (Variance {CurrencyFormatter.FormatPhp(variance)})");
+            $"{(role == RoomRole.Owner ? "Closed day cash count" : "Submitted cash turnover")} {turnover.SlipNo}: Counted {CurrencyFormatter.FormatPhp(counted)} vs Expected {CurrencyFormatter.FormatPhp(expected)} (Variance {CurrencyFormatter.FormatPhp(variance)})");
 
         return turnover;
     }
@@ -1079,13 +1104,13 @@ public sealed class LedgerWorkspaceService
     }
 
     private SyncState InitialSyncState(Room room) =>
-        _session.Current.Mode == AccountMode.Cloud && !room.IsLocalWorkspace
+        _session.Current.IsAuthenticated && !room.IsLocalWorkspace
             ? SyncState.Pending
             : SyncState.LocalOnly;
 
     private async Task EnqueueIfCloudAsync<T>(Room room, string entityType, string entityId, SyncOperation op, T payload)
     {
-        if (_session.Current.Mode != AccountMode.Cloud || room.IsLocalWorkspace)
+        if (!_session.Current.IsAuthenticated || room.IsLocalWorkspace)
         {
             return;
         }
@@ -1101,5 +1126,287 @@ public sealed class LedgerWorkspaceService
             NextAttemptAt = now,
             CreatedAt = now
         });
+    }
+
+    private async Task AppendChangeLogInternalAsync(
+        Room? room,
+        RoomRole actorRole,
+        string entityType,
+        string entityId,
+        ChangeOperation op,
+        object? beforeObj,
+        object? afterObj,
+        string summary)
+    {
+        var prevHash = await _store.GetLatestChangeLogHashAsync();
+        var entry = ChangeLogService.BuildEntry(
+            room?.Id,
+            room?.OrgId ?? _session.Current.ActiveOrgId,
+            entityType,
+            entityId,
+            op,
+            beforeObj,
+            afterObj,
+            summary,
+            _session.Current.UserId,
+            _session.Current.DisplayName,
+            actorRole,
+            _deviceInfo.GetDeviceSummary(),
+            prevHash);
+        await _store.AppendChangeLogAsync(entry);
+        if (room is not null)
+        {
+            await EnqueueIfCloudAsync(room, "ChangeLog", entry.Id, SyncOperation.Upsert, entry);
+        }
+    }
+
+    public async Task RecordSensitiveReadAsync(string roomId, string entityType, string entityId, string summary)
+    {
+        var room = await _store.GetRoomAsync(roomId);
+        if (room is null) return;
+        var role = await GetCurrentUserRoleAsync(room);
+        await AppendChangeLogInternalAsync(room, role, entityType, entityId, ChangeOperation.Read, null, null, summary);
+    }
+
+    public async Task<Payment> RecordMultiItemPaymentAsync(
+        string roomId,
+        string sectionId,
+        string firstName,
+        string lastName,
+        string? rawStudentNumber,
+        IReadOnlyList<PaymentItem> lineItems,
+        string paymentMode,
+        string? referenceNumber,
+        string? localProofPath,
+        string? batchId = null,
+        string? duplicateOverrideReason = null)
+    {
+        var (room, role) = await RequireWriteAccessAsync(roomId);
+        var section = await _store.GetSectionAsync(sectionId) ?? throw new DomainRuleException("Section folder not found.");
+        if (lineItems.Count == 0) throw new DomainRuleException("Add at least one line item to this receipt.");
+
+        var cleanFirst = firstName.Trim();
+        var cleanLast = lastName.Trim();
+        if (string.IsNullOrWhiteSpace(cleanFirst) || string.IsNullOrWhiteSpace(cleanLast))
+            throw new DomainRuleException("Student first and last name are required.");
+
+        var policy = await GetEffectiveIdentityPolicyAsync(room);
+        var (snValid, normalizedSn, snErr) = PaymentValidationHelper.ValidateAndNormalizeIdentity(rawStudentNumber, policy);
+        if (!snValid) throw new DomainRuleException(snErr!);
+
+        var hasProof = !string.IsNullOrWhiteSpace(localProofPath);
+        var (proofValid, proofErr) = PaymentValidationHelper.ValidateOnlineProof(paymentMode, referenceNumber, hasProof, room.RequireProofPhotoForOnline);
+        if (!proofValid) throw new DomainRuleException(proofErr!);
+
+        var total = lineItems.Sum(i => i.UnitPrice * i.Quantity);
+        if (total <= 0m) throw new DomainRuleException("Total payment amount must be greater than ₱0.00.");
+
+        var now = DateTime.UtcNow.Ticks;
+        var receiptNo = SignatureService.GenerateReceiptNo(room.GetCleanReceiptPrefix(), now);
+        var purposeSummary = string.Join(", ", lineItems.Select(i => i.Quantity > 1 ? $"{i.ItemName} x{i.Quantity}" : i.ItemName));
+        var normalizedItems = lineItems.Select(i => new PaymentItem
+        {
+            CategoryId = i.CategoryId,
+            CategoryName = i.CategoryName,
+            CatalogItemId = i.CatalogItemId,
+            ItemName = i.ItemName.Trim(),
+            Quantity = Math.Max(1, i.Quantity),
+            UnitPrice = i.UnitPrice,
+            LineTotal = i.UnitPrice * Math.Max(1, i.Quantity),
+            Note = i.Note?.Trim() ?? string.Empty,
+            CreatedAt = now,
+            UpdatedAt = now,
+            SyncState = InitialSyncState(room)
+        }).ToList();
+
+        var amountDue = section.TargetFeeAmount > 0m ? section.TargetFeeAmount : total;
+        var remaining = section.TargetFeeAmount > 0m ? Math.Max(0m, section.TargetFeeAmount - total) : 0m;
+        var payment = new Payment
+        {
+            RoomId = roomId,
+            SectionId = sectionId,
+            SectionName = section.Name,
+            ReceiptNo = receiptNo,
+            FirstName = cleanFirst,
+            LastName = cleanLast,
+            StudentNumber = normalizedSn,
+            StudentIdentityKey = DuplicatePaymentGuard.BuildStudentIdentityKey(sectionId, cleanFirst, cleanLast, normalizedSn, purposeSummary, section.TargetFeeAmount),
+            Purpose = purposeSummary,
+            Amount = total,
+            AmountDue = amountDue,
+            RemainingBalance = remaining,
+            PaymentMode = paymentMode.Trim(),
+            ReferenceNumber = string.IsNullOrWhiteSpace(referenceNumber) ? null : referenceNumber.Trim(),
+            LocalProofPath = localProofPath,
+            Status = remaining > 0m ? PaymentStatus.Partial : PaymentStatus.Paid,
+            DuplicateOverrideReason = duplicateOverrideReason,
+            BatchId = batchId,
+            ItemsHash = SignatureService.ComputeItemsHash(normalizedItems),
+            Items = normalizedItems,
+            ActorUserId = _session.Current.UserId,
+            ActorName = _session.Current.DisplayName,
+            ActorRole = role,
+            CreatedAt = now,
+            UpdatedAt = now,
+            SyncState = InitialSyncState(room)
+        };
+        foreach (var item in normalizedItems) item.PaymentId = payment.Id;
+
+        var secret = await EnsureRoomSecretExistsAsync(roomId);
+        payment.Signature = SignatureService.ComputePaymentSignature(secret, payment);
+
+        await _store.UpsertPaymentAsync(payment);
+        await _store.UpsertPaymentItemsAsync(payment.Id, normalizedItems);
+        await EnqueueIfCloudAsync(room, "Payment", payment.Id, SyncOperation.Upsert, payment);
+        await AppendChangeLogInternalAsync(room, role, "Payment", payment.Id, ChangeOperation.Create, null, payment, $"Multi-item receipt {payment.ReceiptNo} ({normalizedItems.Count} items, {CurrencyFormatter.FormatPhp(total)})");
+        await AppendAuditAsync(room, role, AuditActions.PaymentRecorded, sectionId, section.Name, payment.ReceiptNo, $"Recorded {payment.ReceiptNo} ({normalizedItems.Count} items, {CurrencyFormatter.FormatPhp(total)}) for {payment.FullName}");
+        return payment;
+    }
+
+    public async Task<(PaymentBatch Batch, IReadOnlyList<Payment> ChildReceipts)> RecordBulkBatchPaymentsAsync(
+        string roomId,
+        string sectionId,
+        string payerName,
+        string paymentMode,
+        string? referenceNumber,
+        string? localProofPath,
+        IReadOnlyList<(string FirstName, string LastName, string? StudentNumber, IReadOnlyList<PaymentItem> Items)> players)
+    {
+        var (room, role) = await RequireWriteAccessAsync(roomId);
+        if (players.Count == 0) throw new DomainRuleException("Add at least one player to the batch.");
+
+        var now = DateTime.UtcNow.Ticks;
+        var batch = new PaymentBatch
+        {
+            RoomId = roomId,
+            SectionId = sectionId,
+            BatchReceiptNo = SignatureService.GenerateBatchReceiptNo(room.GetCleanReceiptPrefix(), now),
+            PayerName = payerName?.Trim() ?? string.Empty,
+            PlayerCount = players.Count,
+            PaymentMode = paymentMode.Trim(),
+            ReferenceNumber = string.IsNullOrWhiteSpace(referenceNumber) ? null : referenceNumber.Trim(),
+            LocalProofPath = localProofPath,
+            ActorUserId = _session.Current.UserId,
+            ActorName = _session.Current.DisplayName,
+            ActorRole = role,
+            CreatedAt = now,
+            UpdatedAt = now,
+            SyncState = InitialSyncState(room)
+        };
+
+        var children = new List<Payment>(players.Count);
+        foreach (var p in players)
+        {
+            var child = await RecordMultiItemPaymentAsync(roomId, sectionId, p.FirstName, p.LastName, p.StudentNumber, p.Items, paymentMode, referenceNumber, localProofPath, batch.Id);
+            children.Add(child);
+        }
+
+        batch.TotalAmount = children.Sum(c => c.Amount);
+        await _store.UpsertPaymentBatchAsync(batch);
+        await AppendChangeLogInternalAsync(room, role, "PaymentBatch", batch.Id, ChangeOperation.Create, null, batch, $"Bulk batch {batch.BatchReceiptNo} for {children.Count} players ({CurrencyFormatter.FormatPhp(batch.TotalAmount)})");
+        await AppendAuditAsync(room, role, AuditActions.BatchPaymentCreated, sectionId, null, batch.BatchReceiptNo, $"Created bulk batch {batch.BatchReceiptNo} ({children.Count} unique signed receipts, total {CurrencyFormatter.FormatPhp(batch.TotalAmount)})");
+        return (batch, children);
+    }
+
+    public async Task<Disbursement> RecordDisbursementAsync(
+        string roomId,
+        string sectionId,
+        DisbursementType type,
+        string payeeName,
+        string? payeeStudentIdentity,
+        string reason,
+        decimal amount,
+        string paymentMode,
+        string? referenceNumber,
+        string? localProofPath,
+        string? linkedPaymentId = null)
+    {
+        var (room, role) = await RequireWriteAccessAsync(roomId);
+        var section = await _store.GetSectionAsync(sectionId) ?? throw new DomainRuleException("Section folder not found.");
+        if (string.IsNullOrWhiteSpace(payeeName)) throw new DomainRuleException("Payee name is required.");
+        if (string.IsNullOrWhiteSpace(reason)) throw new DomainRuleException("Disbursement reason is required.");
+        if (amount <= 0m) throw new DomainRuleException("Amount must be greater than ₱0.00.");
+
+        var now = DateTime.UtcNow.Ticks;
+        var needsApproval = room.RequireApprovalForRelease && role != RoomRole.Owner;
+        var disb = new Disbursement
+        {
+            RoomId = roomId,
+            SectionId = sectionId,
+            SectionName = section.Name,
+            Type = type,
+            PayeeName = payeeName.Trim(),
+            PayeeStudentIdentity = string.IsNullOrWhiteSpace(payeeStudentIdentity) ? null : payeeStudentIdentity.Trim(),
+            Reason = reason.Trim(),
+            Amount = amount,
+            PaymentMode = paymentMode.Trim(),
+            ReferenceNumber = string.IsNullOrWhiteSpace(referenceNumber) ? null : referenceNumber.Trim(),
+            LocalProofPath = localProofPath,
+            LinkedPaymentId = linkedPaymentId,
+            Status = needsApproval ? DisbursementStatus.PendingApproval : DisbursementStatus.Released,
+            ApprovedByUserId = needsApproval ? null : _session.Current.UserId,
+            ApprovedAt = needsApproval ? null : now,
+            ActorUserId = _session.Current.UserId,
+            ActorName = _session.Current.DisplayName,
+            ActorRole = role,
+            CreatedAt = now,
+            UpdatedAt = now,
+            SyncState = InitialSyncState(room)
+        };
+
+        await _store.UpsertDisbursementAsync(disb);
+        await EnqueueIfCloudAsync(room, "Disbursement", disb.Id, SyncOperation.Upsert, disb);
+        await AppendChangeLogInternalAsync(room, role, "Disbursement", disb.Id, ChangeOperation.Create, null, disb, $"Recorded {disb.Type} {CurrencyFormatter.FormatPhp(disb.Amount)} to {disb.PayeeName}");
+        var act = type == DisbursementType.Refund ? AuditActions.RefundIssued : AuditActions.DisbursementCreated;
+        await AppendAuditAsync(room, role, act, sectionId, section.Name, null, $"{type} to {disb.PayeeName}: {CurrencyFormatter.FormatPhp(amount)} ({disb.Status})");
+        return disb;
+    }
+
+    public async Task VoidDisbursementAsync(string roomId, string disbursementId, string reason)
+    {
+        var (room, role) = await RequireWriteAccessAsync(roomId);
+        var disb = await _store.GetDisbursementByIdAsync(disbursementId) ?? throw new DomainRuleException("Disbursement not found.");
+        if (disb.IsVoided) throw new DomainRuleException("Disbursement is already voided.");
+        if (string.IsNullOrWhiteSpace(reason)) throw new DomainRuleException("Void reason is required.");
+
+        var before = new { disb.Status, disb.VoidReason };
+        disb.Status = DisbursementStatus.Voided;
+        disb.VoidReason = reason.Trim();
+        disb.VoidedAt = DateTime.UtcNow.Ticks;
+        disb.UpdatedAt = disb.VoidedAt.Value;
+        disb.SyncState = InitialSyncState(room);
+
+        await _store.UpsertDisbursementAsync(disb);
+        await EnqueueIfCloudAsync(room, "Disbursement", disb.Id, SyncOperation.Void, disb);
+        await AppendChangeLogInternalAsync(room, role, "Disbursement", disb.Id, ChangeOperation.Update, before, new { disb.Status, disb.VoidReason }, $"Voided {disb.Type} ({CurrencyFormatter.FormatPhp(disb.Amount)})");
+        await AppendAuditAsync(room, role, AuditActions.DisbursementVoided, disb.SectionId, disb.SectionName, null, $"Voided disbursement to {disb.PayeeName}: {disb.VoidReason}");
+    }
+
+    public async Task<ReconciliationPeriod> CloseReconciliationPeriodAsync(string roomId, string label, long startTicks, decimal openingBalance, decimal countedCash, string notes = "")
+    {
+        var (room, role) = await RequireWriteAccessAsync(roomId, ownerOnly: true);
+        var pays = await _store.GetPaymentsByRoomAsync(roomId);
+        var exps = await _store.GetExpensesByRoomAsync(roomId);
+        var disbs = await _store.GetDisbursementsByRoomAsync(roomId);
+        var period = ReconciliationService.BuildPeriodClose(roomId, label, startTicks, openingBalance, pays, exps, disbs, countedCash, _session.Current.UserId, _session.Current.DisplayName, notes);
+        await _store.UpsertReconciliationAsync(period);
+        await AppendChangeLogInternalAsync(room, role, "ReconciliationPeriod", period.Id, ChangeOperation.Create, null, period, $"Closed period \"{period.Label}\" (Counted {CurrencyFormatter.FormatPhp(countedCash)}, Variance {CurrencyFormatter.FormatPhp(period.Variance)})");
+        await AppendAuditAsync(room, role, AuditActions.ReconciliationClosed, null, room.Name, null, $"Closed period \"{period.Label}\" (Carry Forward: {CurrencyFormatter.FormatPhp(period.CarryForwardBalance)})");
+        return period;
+    }
+
+    public async Task<RosterImportResult> ImportRosterCsvAsync(string roomId, string sectionId, string csvText)
+    {
+        var (room, role) = await RequireWriteAccessAsync(roomId);
+        var policy = await GetEffectiveIdentityPolicyAsync(room);
+        var result = RosterImportService.ParseCsv(csvText, roomId, sectionId, policy);
+        foreach (var student in result.ValidStudents)
+        {
+            await _store.UpsertRosterStudentAsync(student);
+            await EnqueueIfCloudAsync(room, "RosterStudent", student.Id, SyncOperation.Upsert, student);
+        }
+        await AppendChangeLogInternalAsync(room, role, "RosterStudent", sectionId, ChangeOperation.Create, null, new { Imported = result.ValidStudents.Count, Errors = result.RowErrors.Count }, $"Imported {result.ValidStudents.Count} roster student(s)");
+        await AppendAuditAsync(room, role, AuditActions.RosterImported, sectionId, null, null, $"Bulk imported {result.ValidStudents.Count} students ({result.RowErrors.Count} skipped)");
+        return result;
     }
 }

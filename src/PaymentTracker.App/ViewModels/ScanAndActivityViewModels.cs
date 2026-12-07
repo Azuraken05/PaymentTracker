@@ -236,4 +236,93 @@ public partial class ActivityViewModel : BaseViewModel
         "Cash" => action.StartsWith("CASH_TURNOVER_", StringComparison.Ordinal),
         _ => true
     };
+
+    [RelayCommand]
+    private async Task OpenCrudTrackerAsync() => await Shell.Current.GoToAsync("ChangeLogPage");
+}
+
+public partial class ChangeLogViewModel : BaseViewModel
+{
+    private readonly ILocalWorkspaceStore _store;
+    private readonly ISessionService _session;
+
+    [ObservableProperty] private string _searchQuery = string.Empty;
+    [ObservableProperty] private string _selectedOperationFilter = "All";
+    [ObservableProperty] private string _selectedEntityFilter = "All";
+    [ObservableProperty] private string _chainStatusText = "Hash chain unverified";
+
+    public ObservableCollection<ChangeLogEntry> FilteredEntries { get; } = [];
+    public IReadOnlyList<string> OperationFilters { get; } = ["All", "Create", "Update", "Delete", "Read"];
+    public IReadOnlyList<string> EntityFilters { get; } = ["All", "Payment", "PaymentBatch", "Expense", "Disbursement", "Section", "Room", "RosterStudent"];
+
+    private List<ChangeLogEntry> _all = [];
+
+    public ChangeLogViewModel(ILocalWorkspaceStore store, ISessionService session)
+    {
+        _store = store;
+        _session = session;
+    }
+
+    partial void OnSearchQueryChanged(string value) => ApplyFilter();
+    partial void OnSelectedOperationFilterChanged(string value) => ApplyFilter();
+    partial void OnSelectedEntityFilterChanged(string value) => ApplyFilter();
+
+    public async Task LoadAsync()
+    {
+        var roomId = _session.Current.ActiveRoomId;
+        _all = (await _store.GetChangeLogsAsync(roomId)).ToList();
+        var check = ChangeLogService.VerifyChain(_all);
+        ChainStatusText = check.Message;
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        var q = SearchQuery?.Trim() ?? string.Empty;
+        FilteredEntries.Clear();
+        foreach (var entry in _all)
+        {
+            if (SelectedOperationFilter != "All" && !string.Equals(entry.Operation.ToString(), SelectedOperationFilter, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (SelectedEntityFilter != "All" && !string.Equals(entry.EntityType, SelectedEntityFilter, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!string.IsNullOrEmpty(q) &&
+                !entry.Summary.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !entry.ActorName.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !entry.EntityType.Contains(q, StringComparison.OrdinalIgnoreCase))
+                continue;
+            FilteredEntries.Add(entry);
+        }
+    }
+
+    [RelayCommand]
+    private async Task VerifyChainAsync()
+    {
+        var check = ChangeLogService.VerifyChain(_all);
+        ChainStatusText = check.Message;
+        await ShowAlertAsync(check.IsValid ? "Hash Chain Verified" : "Integrity Warning", check.Message);
+    }
+
+    [RelayCommand]
+    private async Task InspectDiffAsync(ChangeLogEntry entry)
+    {
+        var diffs = ChangeLogService.ComputeDiffs(entry.BeforeJson, entry.AfterJson);
+        var diffLines = diffs.Count == 0
+            ? entry.Summary
+            : string.Join('\n', diffs.Take(12).Select(d => $"{d.FieldName}: {d.BeforeValue} -> {d.AfterValue}"));
+        await ShowAlertAsync($"{entry.Operation} · {entry.EntityType}", $"{diffLines}\n\nHash: {entry.RowHash[..Math.Min(16, entry.RowHash.Length)]}...");
+    }
+
+    [RelayCommand]
+    private async Task ExportCsvAsync()
+    {
+        var csv = ChangeLogService.ExportCsv(FilteredEntries);
+        var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
+        using var stream = new MemoryStream(bytes);
+        var res = await CommunityToolkit.Maui.Storage.FileSaver.Default.SaveAsync($"CRUD_Tracker_{DateTime.Now:yyyyMMdd_HHmm}.csv", stream, CancellationToken.None);
+        if (res.IsSuccessful)
+        {
+            await ShowAlertAsync("Exported", "CRUD Tracker CSV saved.");
+        }
+    }
 }

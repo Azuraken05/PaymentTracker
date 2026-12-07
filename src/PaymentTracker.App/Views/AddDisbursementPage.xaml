@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             x:Class="PaymentTracker.App.Views.AddDisbursementPage"
+             x:DataType="vm:AddDisbursementViewModel"
+             Title="Release Cash / Refund">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="20" Spacing="16" MaximumWidthRequest="720" HorizontalOptions="Center">
+                <Label Text="{Binding SectionName, StringFormat='Folder: {0}'}" FontFamily="JakartaSemiBold" TextColor="{DynamicResource WarningColor}" />
+
+                <Border Style="{DynamicResource LedgerCard}" Padding="18">
+                    <VerticalStackLayout Spacing="14">
+                        <VerticalStackLayout Spacing="6">
+                            <Label Text="Disbursement Type" FontFamily="JakartaSemiBold" FontSize="13" />
+                            <Border Style="{DynamicResource InputFieldBorder}">
+                                <Picker ItemsSource="{Binding DisbursementTypes}" SelectedItem="{Binding SelectedType}" />
+                            </Border>
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="6">
+                            <Label Text="Payee Name" FontFamily="JakartaSemiBold" FontSize="13" />
+                            <Border Style="{DynamicResource InputFieldBorder}">
+                                <Entry Text="{Binding PayeeName}" Placeholder="Recipient full name" />
+                            </Border>
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="6">
+                            <Label Text="Payee ID / Student # (Optional)" FontFamily="JakartaSemiBold" FontSize="13" />
+                            <Border Style="{DynamicResource InputFieldBorder}">
+                                <Entry Text="{Binding PayeeIdentity}" Placeholder="Optional ID" />
+                            </Border>
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="6">
+                            <Label Text="Amount (₱)" FontFamily="JakartaSemiBold" FontSize="13" />
+                            <Border Style="{DynamicResource InputFieldBorder}">
+                                <Entry Text="{Binding AmountText}" Keyboard="Numeric" Placeholder="0.00" FontFamily="JetBrainsMonoBold" />
+                            </Border>
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="6">
+                            <Label Text="Payment Mode" FontFamily="JakartaSemiBold" FontSize="13" />
+                            <Border Style="{DynamicResource InputFieldBorder}">
+                                <Picker ItemsSource="{Binding Modes}" SelectedItem="{Binding PaymentMode}" />
+                            </Border>
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="6">
+                            <Label Text="Reason / Notes" FontFamily="JakartaSemiBold" FontSize="13" />
+                            <Border Style="{DynamicResource InputFieldBorder}">
+                                <Editor Text="{Binding Reason}" Placeholder="e.g., Refund overpaid shirt, committee fund release" AutoSize="TextChanges" MinimumHeightRequest="72" />
+                            </Border>
+                        </VerticalStackLayout>
+
+                        <Button Text="Attach Proof Image (Optional)" Style="{DynamicResource SecondaryButton}" Command="{Binding PickProofCommand}" />
+                        <Label Text="{Binding ErrorText}" TextColor="{DynamicResource DangerColor}" FontSize="13" />
+                        <Button Text="Record Cash Release" Style="{DynamicResource PrimaryButton}" Command="{Binding SaveDisbursementCommand}" />
+                    </VerticalStackLayout>
+                </Border>
+            </VerticalStackLayout>
+        </ScrollView>
+        <controls:LoadingOverlay />
+    </Grid>
+</ContentPage>

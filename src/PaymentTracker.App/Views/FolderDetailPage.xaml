@@ -57,10 +57,17 @@
                             <ProgressBar Progress="{Binding TargetProgress}" ProgressColor="{DynamicResource AccentColor}" />
                         </VerticalStackLayout>
 
-                        <Button Text="Export Excel (.xlsx)"
-                                Style="{DynamicResource AccentButton}"
-                                HeightRequest="40"
-                                Command="{Binding ExportExcelCommand}" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                            <Button Text="Release Cash"
+                                    Style="{DynamicResource SecondaryButton}"
+                                    HeightRequest="40"
+                                    Command="{Binding OpenAddDisbursementCommand}" />
+                            <Button Grid.Column="1"
+                                    Text="Export Excel (.xlsx)"
+                                    Style="{DynamicResource AccentButton}"
+                                    HeightRequest="40"
+                                    Command="{Binding ExportExcelCommand}" />
+                        </Grid>
                     </VerticalStackLayout>
                 </Border>
 

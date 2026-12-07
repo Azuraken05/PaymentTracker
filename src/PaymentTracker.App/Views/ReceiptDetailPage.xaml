@@ -3,7 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:zxing="clr-namespace:ZXing.Net.Maui.Controls;assembly=ZXing.Net.MAUI.Controls"
              xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:models="clr-namespace:PaymentTracker.Core.Models;assembly=PaymentTracker.Core"
              x:Class="PaymentTracker.App.Views.ReceiptDetailPage"
+             x:DataType="vm:ReceiptDetailViewModel"
              Title="Digital Receipt">
     <Grid>
         <ScrollView>
@@ -58,6 +61,20 @@
                                IsVisible="{Binding IsPartial}"
                                TextColor="{DynamicResource WarningColor}"
                                FontFamily="JakartaBold" />
+
+                        <VerticalStackLayout Spacing="6" IsVisible="{Binding HasLineItems}">
+                            <Label Text="LINE ITEMS" Style="{DynamicResource MutedLabel}" FontSize="11" />
+                            <VerticalStackLayout BindableLayout.ItemsSource="{Binding LineItems}" Spacing="4">
+                                <BindableLayout.ItemTemplate>
+                                    <DataTemplate x:DataType="models:PaymentItem">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <Label Text="{Binding ItemName, StringFormat='• {0}'}" FontSize="13" />
+                                            <Label Grid.Column="1" Text="{Binding LineTotal, StringFormat='₱{0:N2}'}" Style="{DynamicResource MonoLabel}" FontSize="13" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </BindableLayout.ItemTemplate>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
 
                         <Label Text="{Binding VoidDetails}"
                                IsVisible="{Binding IsVoided}"

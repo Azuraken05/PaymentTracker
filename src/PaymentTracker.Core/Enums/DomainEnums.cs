@@ -1,9 +1,70 @@
 namespace PaymentTracker.Core.Enums;
 
-public enum AccountMode
+public enum ConnectivityState
 {
-    Guest = 0,
-    Cloud = 1
+    Online = 0,
+    Offline = 1
+}
+
+public enum OrgLicenseStatus
+{
+    Active = 0,
+    Suspended = 1,
+    Revoked = 2
+}
+
+public enum OrgRole
+{
+    CoAdmin = 0,
+    OfficerApproved = 1,
+    Pending = 2,
+    Banned = 3
+}
+
+public enum IdentityCharSet
+{
+    Digits = 0,
+    Alnum = 1
+}
+
+public enum DisbursementType
+{
+    Refund = 0,
+    FundRelease = 1,
+    Remittance = 2,
+    Reimbursement = 3,
+    Advance = 4,
+    Other = 5
+}
+
+public enum DisbursementStatus
+{
+    Released = 0,
+    PendingApproval = 1,
+    Voided = 2
+}
+
+public enum ChangeOperation
+{
+    Create = 0,
+    Update = 1,
+    Delete = 2,
+    Read = 3
+}
+
+public enum ResponsiveBreakpoint
+{
+    Compact = 0,
+    Medium = 1,
+    Expanded = 2,
+    Large = 3
+}
+
+public enum DuesStatus
+{
+    Paid = 0,
+    Partial = 1,
+    Unpaid = 2
 }
 
 public enum SyncState

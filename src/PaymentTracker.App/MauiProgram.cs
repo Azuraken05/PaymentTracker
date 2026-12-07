@@ -54,16 +54,17 @@ public static class MauiProgram
         {
             preferredMode = CloudBackendMode.Firebase;
         }
+        DotEnvLoader.LoadFromAppOrRepoRoot();
         var cloudOptions = new CloudOptions
         {
             PreferredMode = preferredMode,
             BaseUrl = savedBaseUrl,
-            FirebaseApiKey = "AIzaSyA7T5z5iCBrCYFuWmlO8BLMyPXVzKNcyEs",
-            FirebaseProjectId = "payment-tracker-qr",
-            FirebaseAuthDomain = "payment-tracker-qr.firebaseapp.com",
-            CloudinaryCloudName = "mwl6kszh",
-            CloudinaryUploadPreset = "payment_proofs_unsigned",
-            CloudinaryFolder = "payment_tracker/proofs"
+            FirebaseApiKey = DotEnvLoader.Get("FIREBASE_API_KEY"),
+            FirebaseProjectId = DotEnvLoader.Get("FIREBASE_PROJECT_ID"),
+            FirebaseAuthDomain = DotEnvLoader.Get("FIREBASE_AUTH_DOMAIN"),
+            CloudinaryCloudName = DotEnvLoader.Get("CLOUDINARY_CLOUD_NAME"),
+            CloudinaryUploadPreset = DotEnvLoader.Get("CLOUDINARY_UPLOAD_PRESET"),
+            CloudinaryFolder = DotEnvLoader.Get("CLOUDINARY_FOLDER", "payment_tracker/proofs")
         };
         builder.Services.AddSingleton(cloudOptions);
         builder.Services.AddSingleton(new MonetizationOptions());
@@ -110,7 +111,6 @@ public static class MauiProgram
         // Domain & Sync Services
         builder.Services.AddSingleton<LedgerWorkspaceService>();
         builder.Services.AddSingleton<JsonBackupService>();
-        builder.Services.AddSingleton<AccountUpgradeService>();
         builder.Services.AddSingleton<SyncEngine>();
 
         // Shell & ViewModels
@@ -126,8 +126,10 @@ public static class MauiProgram
         builder.Services.AddTransient<EditReceiptViewModel>();
         builder.Services.AddTransient<ReceiptDetailViewModel>();
         builder.Services.AddTransient<AddExpenseViewModel>();
+        builder.Services.AddTransient<AddDisbursementViewModel>();
         builder.Services.AddTransient<ScanViewModel>();
         builder.Services.AddTransient<ActivityViewModel>();
+        builder.Services.AddTransient<ChangeLogViewModel>();
         builder.Services.AddTransient<CashCountViewModel>();
         builder.Services.AddTransient<TurnoverDetailViewModel>();
         builder.Services.AddTransient<MeViewModel>();
@@ -152,8 +154,10 @@ public static class MauiProgram
         builder.Services.AddTransient<EditReceiptPage>();
         builder.Services.AddTransient<ReceiptDetailPage>();
         builder.Services.AddTransient<AddExpensePage>();
+        builder.Services.AddTransient<AddDisbursementPage>();
         builder.Services.AddTransient<ScanPage>();
         builder.Services.AddTransient<ActivityPage>();
+        builder.Services.AddTransient<ChangeLogPage>();
         builder.Services.AddTransient<CashCountPage>();
         builder.Services.AddTransient<TurnoverDetailPage>();
         builder.Services.AddTransient<MePage>();
