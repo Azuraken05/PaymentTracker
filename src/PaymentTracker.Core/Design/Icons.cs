@@ -93,4 +93,8 @@ public static class Icons
     public const string Inventory = "\ue179";
     public const string AccountBalance = "\ue84f";
     public const string BalanceWallet = "\ue850";
+    public const string Chat = "\ue0b7";
+    public const string Forum = "\ue0bf";
+    public const string Send = "\ue163";
+    public const string AutoAwesome = "\ue65f";
 }

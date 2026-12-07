@@ -1,0 +1,257 @@
+@inject IAssistantClient AssistantClient
+
+@if (IsAuthenticated)
+{
+    @if (!isOrgHidden)
+    {
+        <button type="button"
+                class="pt-assistant-fab @(IsEffectivelyDisabled ? "disabled" : "")"
+                title="@FabTooltip"
+                aria-label="@FabTooltip"
+                @onclick="ToggleSheetAsync">
+            <MaterialIcon Name="chat" Style="font-size:24px;" />
+        </button>
+    }
+
+    @if (isOpen && !IsEffectivelyDisabled)
+    {
+        <div class="pt-assistant-sheet" role="dialog" aria-label="Ledger Assistant">
+            <div class="pt-assistant-head">
+                <div>
+                    <div style="font-weight:700;font-size:15px;">Ask your ledger</div>
+                    <div class="small" style="opacity:0.82;">
+                        @if (quota is not null)
+                        {
+                            <span>@Math.Max(0, quota.Limit - quota.Used) / @quota.Limit left · @quota.PlanLabel</span>
+                        }
+                        else
+                        {
+                            <span>Online RAG Assistant</span>
+                        }
+                    </div>
+                </div>
+                <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" @onclick="() => isOpen = false">
+                    <MaterialIcon Name="close" Style="font-size:16px;" />
+                </button>
+            </div>
+
+            <div class="pt-assistant-body">
+                @if (!string.IsNullOrWhiteSpace(statusMessage))
+                {
+                    <div class="pt-alert @(statusIsError ? "err" : "ok")">
+                        @statusMessage
+                        @if (showUpgradeButton)
+                        {
+                            <div style="margin-top:8px;">
+                                <button type="button" class="pt-btn pt-btn-accent pt-btn-sm" @onclick="HandleUpgradeAsync">Upgrade Plan</button>
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (quota is not null && !quota.ConsentAccepted)
+                {
+                    <div class="pt-card pt-stack" style="padding:12px;">
+                        <strong style="font-size:13px;">Privacy &amp; AI Disclosure</strong>
+                        <p class="small muted" style="margin:0;">
+                            Ledger Assistant sends summarized ledger records (receipt numbers, amounts, and minimized payer initials) over HTTPS to answer your question. Numbers are always computed deterministically by your server.
+                        </p>
+                        <button type="button" class="pt-btn pt-btn-accent pt-btn-sm" @onclick="AcceptConsentAsync" disabled="@busy">
+                            Accept &amp; Enable Assistant
+                        </button>
+                    </div>
+                }
+                else
+                {
+                    @if (messages.Count == 0)
+                    {
+                        <div class="small muted">Try asking:</div>
+                        <div class="pt-stack" style="gap:6px;">
+                            @foreach (var prompt in StarterPrompts)
+                            {
+                                <button type="button" class="pt-btn pt-btn-secondary pt-btn-sm" style="justify-content:flex-start;text-align:left;" @onclick="() => SendQuestionAsync(prompt)">
+                                    @prompt
+                                </button>
+                            }
+                        </div>
+                    }
+
+                    @foreach (var msg in messages)
+                    {
+                        <div class="pt-assistant-msg @(msg.IsUser ? "user" : "bot")">
+                            <div>@msg.Text</div>
+                            @if (!msg.IsUser && msg.Citations.Count > 0)
+                            {
+                                <div class="pt-citation-row">
+                                    @foreach (var c in msg.Citations)
+                                    {
+                                        <button type="button" class="pt-citation-chip" @onclick="() => OnCitationClick.InvokeAsync(c)">
+                                            @c.Label
+                                        </button>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+            </div>
+
+            @if (quota is null || quota.ConsentAccepted)
+            {
+                <form class="pt-assistant-foot" @onsubmit="SubmitInputAsync" @onsubmit:preventDefault="true">
+                    <input class="pt-input" @bind="inputText" placeholder="Ask about collections, unpaid, refunds..." disabled="@busy" />
+                    <button type="submit" class="pt-btn pt-btn-accent" disabled="@(busy || string.IsNullOrWhiteSpace(inputText))">
+                        <MaterialIcon Name="send" Style="font-size:18px;" />
+                    </button>
+                </form>
+            }
+        </div>
+    }
+}
+
+@code {
+    private sealed record ChatBubble(bool IsUser, string Text, IReadOnlyList<AssistantCitation> Citations);
+
+    private static readonly string[] StarterPrompts =
+    [
+        "How much did we collect in total?",
+        "Who still owes fees in our folders?",
+        "Show refunds and disbursements",
+        "Top collection categories"
+    ];
+
+    [Parameter] public string? RoomId { get; set; }
+    [Parameter] public string? OrgId { get; set; }
+    [Parameter] public bool IsOnline { get; set; } = true;
+    [Parameter] public bool IsAuthenticated { get; set; } = true;
+    [Parameter] public EventCallback<AssistantCitation> OnCitationClick { get; set; }
+    [Parameter] public EventCallback OnUpgradeClick { get; set; }
+
+    private bool isOpen;
+    private bool busy;
+    private bool statusIsError;
+    private bool showUpgradeButton;
+    private string statusMessage = string.Empty;
+    private string inputText = string.Empty;
+    private AssistantQuotaInfo? quota;
+    private readonly List<ChatBubble> messages = [];
+
+    private bool isOrgHidden => quota is not null && !quota.Enabled && string.Equals(quota.DisabledReason, "Disabled by your org", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsEffectivelyDisabled =>
+        !IsOnline ||
+        !IsAuthenticated ||
+        (quota is not null && !quota.Enabled) ||
+        (quota is not null && quota.Used >= quota.Limit);
+
+    private string FabTooltip
+    {
+        get
+        {
+            if (!IsOnline) return "Ledger Assistant needs an internet connection.";
+            if (!IsAuthenticated) return "Sign in to use Ledger Assistant.";
+            if (quota is not null && !quota.Enabled && !string.IsNullOrWhiteSpace(quota.DisabledReason)) return quota.DisabledReason;
+            if (quota is not null && quota.Used >= quota.Limit) return "Monthly quota reached — upgrade to continue.";
+            return "Ask your ledger";
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsAuthenticated && IsOnline)
+        {
+            quota = await AssistantClient.GetQuotaAsync(RoomId, OrgId);
+        }
+        else if (!IsOnline && isOpen)
+        {
+            isOpen = false;
+        }
+    }
+
+    private async Task ToggleSheetAsync()
+    {
+        if (!IsOnline)
+        {
+            statusIsError = true;
+            statusMessage = "Ledger Assistant needs an internet connection.";
+            return;
+        }
+        if (IsAuthenticated && IsOnline)
+        {
+            quota = await AssistantClient.GetQuotaAsync(RoomId, OrgId);
+        }
+        if (IsEffectivelyDisabled)
+        {
+            if (quota is not null && quota.Used >= quota.Limit)
+            {
+                await OnUpgradeClick.InvokeAsync();
+            }
+            return;
+        }
+        isOpen = !isOpen;
+    }
+
+    private async Task AcceptConsentAsync()
+    {
+        busy = true;
+        try
+        {
+            var ok = await AssistantClient.AcceptConsentAsync(OrgId);
+            if (ok)
+            {
+                quota = await AssistantClient.GetQuotaAsync(RoomId, OrgId);
+                statusMessage = string.Empty;
+            }
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task SubmitInputAsync()
+    {
+        var q = inputText.Trim();
+        if (string.IsNullOrWhiteSpace(q)) return Task.CompletedTask;
+        inputText = string.Empty;
+        return SendQuestionAsync(q);
+    }
+
+    private async Task SendQuestionAsync(string question)
+    {
+        if (!IsOnline)
+        {
+            statusIsError = true;
+            statusMessage = "Ledger Assistant needs an internet connection.";
+            return;
+        }
+
+        messages.Add(new ChatBubble(true, question, []));
+        statusMessage = string.Empty;
+        showUpgradeButton = false;
+        busy = true;
+        try
+        {
+            var (ok, resp, code, err) = await AssistantClient.AskAsync(
+                new AssistantAskRequest(question, RoomId, OrgId, CrossRoom: string.IsNullOrWhiteSpace(RoomId)));
+            if (ok && resp is not null)
+            {
+                quota = resp.Quota;
+                messages.Add(new ChatBubble(false, resp.Answer, resp.Citations));
+            }
+            else
+            {
+                statusIsError = true;
+                showUpgradeButton = code == 429;
+                statusMessage = err ?? "Could not get an answer right now.";
+                messages.Add(new ChatBubble(false, statusMessage, []));
+            }
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task HandleUpgradeAsync() => OnUpgradeClick.InvokeAsync();
+}

@@ -307,10 +307,53 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
         return resp.IsSuccessStatusCode;
     }
 
-    public Task<IReadOnlyList<(Room Room, RoomMember Membership, string SigningSecret)>> GetRoomsAsync(CancellationToken ct = default) =>
-        Task.FromResult<IReadOnlyList<(Room, RoomMember, string)>>(Array.Empty<(Room, RoomMember, string)>());
+    public async Task<IReadOnlyList<(Room Room, RoomMember Membership, string SigningSecret)>> GetRoomsAsync(CancellationToken ct = default)
+    {
+        var result = new List<(Room, RoomMember, string)>();
+        var uid = _session.Current.UserId;
+        if (string.IsNullOrWhiteSpace(_options.FirebaseProjectId) || string.IsNullOrWhiteSpace(uid))
+            return result;
 
-    public Task<CloudRoomJoinResult> CreateRoomAsync(Room room, string signingSecret, CancellationToken ct = default)
+        var token = await EnsureIdTokenAsync(ct);
+        if (string.IsNullOrWhiteSpace(token)) return result;
+
+        try
+        {
+            var docs = await ListWorkspaceDocsAsync(uid, token, ct);
+            foreach (var fields in docs)
+            {
+                if (!string.Equals(ReadStringField(fields, "entityType"), "Room", StringComparison.Ordinal))
+                    continue;
+                var json = ReadStringField(fields, "payloadJson");
+                if (string.IsNullOrWhiteSpace(json)) continue;
+                var room = JsonSerializer.Deserialize<Room>(json);
+                if (room is null || room.IsDeleted) continue;
+
+                var secret = ReadStringField(fields, "signingSecret") ?? string.Empty;
+                var member = new RoomMember
+                {
+                    RoomId = room.Id,
+                    UserId = uid,
+                    UserName = _session.Current.DisplayName,
+                    UserEmail = _session.Current.Email,
+                    Role = RoomRole.Owner,
+                    Status = MemberStatus.Active,
+                    JoinedAt = room.CreatedAt,
+                    CreatedAt = room.CreatedAt,
+                    UpdatedAt = room.UpdatedAt,
+                    SyncState = SyncState.Synced
+                };
+                result.Add((room, member, secret));
+            }
+        }
+        catch
+        {
+            // Offline or Firestore unavailable
+        }
+        return result;
+    }
+
+    public async Task<CloudRoomJoinResult> CreateRoomAsync(Room room, string signingSecret, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow.Ticks;
         if (string.IsNullOrWhiteSpace(room.Id)) room.Id = Guid.NewGuid().ToString("D");
@@ -335,10 +378,22 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
             SyncState = SyncState.Synced
         };
 
-        return Task.FromResult(new CloudRoomJoinResult(true, room, member, signingSecret));
+        var token = await EnsureIdTokenAsync(ct);
+        if (!string.IsNullOrWhiteSpace(token) && !string.IsNullOrWhiteSpace(_session.Current.UserId))
+        {
+            await UpsertWorkspaceDocAsync(_session.Current.UserId, "Room", room.Id, room.Id, room.UpdatedAt, JsonSerializer.Serialize(room), signingSecret, token, ct);
+        }
+
+        return new CloudRoomJoinResult(true, room, member, signingSecret);
     }
 
-    public Task<bool> UpdateRoomAsync(Room room, CancellationToken ct = default) => Task.FromResult(true);
+    public async Task<bool> UpdateRoomAsync(Room room, CancellationToken ct = default)
+    {
+        var token = await EnsureIdTokenAsync(ct);
+        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(_session.Current.UserId)) return true;
+        await UpsertWorkspaceDocAsync(_session.Current.UserId, "Room", room.Id, room.Id, room.UpdatedAt, JsonSerializer.Serialize(room), null, token, ct);
+        return true;
+    }
 
     public async Task<bool> DeleteRoomAsync(string roomId, string password, CancellationToken ct = default)
     {
@@ -353,7 +408,7 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
             null,
             null,
             null,
-            "Multi-device room sharing requires an online ledger database (coming in a future update). Records are saved locally on this device."));
+            "Multi-device room sharing across different accounts requires an online room server. Your own rooms sync across Phone & Web automatically."));
 
     public Task<bool> RotateRoomCredentialsAsync(string roomId, string? newKey, string? newPasswordHash, string? newSalt, string? newSigningSecret, long? keyExpiresAt, CancellationToken ct = default) =>
         Task.FromResult(true);
@@ -367,11 +422,12 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
     public Task<bool> RemoveMemberAsync(string roomId, string userId, CancellationToken ct = default) =>
         Task.FromResult(true);
 
-    public Task<SyncPushResult> PushOutboxAsync(string roomId, IReadOnlyList<SyncOutboxItem> items, CancellationToken ct = default)
+    public async Task<SyncPushResult> PushOutboxAsync(string roomId, IReadOnlyList<SyncOutboxItem> items, CancellationToken ct = default)
     {
-        // Keep un-uploaded proof photos queued in outbox so SyncEngine retries Cloudinary upload when back online;
-        // accept all other local SQLite ledger records cleanly because online DB sync is deferred.
         var rejected = new List<string>();
+        var uid = _session.Current.UserId;
+        var token = await EnsureIdTokenAsync(ct);
+
         foreach (var item in items)
         {
             if (string.Equals(item.EntityType, "Payment", StringComparison.Ordinal))
@@ -380,6 +436,7 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
                 if (p is not null && !string.IsNullOrWhiteSpace(p.LocalProofPath) && string.IsNullOrWhiteSpace(p.RemoteProofUrl))
                 {
                     rejected.Add(item.Id);
+                    continue;
                 }
             }
             else if (string.Equals(item.EntityType, "Expense", StringComparison.Ordinal))
@@ -388,25 +445,160 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
                 if (e is not null && !string.IsNullOrWhiteSpace(e.LocalProofPath) && string.IsNullOrWhiteSpace(e.RemoteProofUrl))
                 {
                     rejected.Add(item.Id);
+                    continue;
                 }
+            }
+
+            if (!string.IsNullOrWhiteSpace(uid))
+            {
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    rejected.Add(item.Id);
+                    continue;
+                }
+                var ok = await UpsertWorkspaceDocAsync(uid, item.EntityType, item.EntityId, item.RoomId, item.CreatedAt, item.PayloadJson, null, token, ct);
+                if (!ok) rejected.Add(item.Id);
             }
         }
 
-        return Task.FromResult(new SyncPushResult(items.Count - rejected.Count, 0, "local", rejected));
+        return new SyncPushResult(items.Count - rejected.Count, 0, DateTime.UtcNow.Ticks.ToString(), rejected);
     }
 
-    public Task<SyncPullResult> PullChangesAsync(string roomId, string? sinceCursor, CancellationToken ct = default) =>
-        Task.FromResult(new SyncPullResult(
-            "local",
-            Array.Empty<Room>(),
+    public async Task<SyncPullResult> PullChangesAsync(string roomId, string? sinceCursor, CancellationToken ct = default)
+    {
+        var sections = new List<Section>();
+        var payments = new List<Payment>();
+        var expenses = new List<Expense>();
+        var roster = new List<RosterStudent>();
+        var turnovers = new List<CashTurnover>();
+        var audits = new List<AuditLog>();
+        var disbursements = new List<Disbursement>();
+        var rooms = new List<Room>();
+
+        var uid = _session.Current.UserId;
+        var token = await EnsureIdTokenAsync(ct);
+        if (!string.IsNullOrWhiteSpace(token) && !string.IsNullOrWhiteSpace(uid))
+        {
+            try
+            {
+                var docs = await ListWorkspaceDocsAsync(uid, token, ct);
+                foreach (var fields in docs)
+                {
+                    if (!string.Equals(ReadStringField(fields, "roomId"), roomId, StringComparison.Ordinal)) continue;
+                    var type = ReadStringField(fields, "entityType");
+                    var json = ReadStringField(fields, "payloadJson");
+                    if (string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(json)) continue;
+
+                    switch (type)
+                    {
+                        case "Room":
+                            if (JsonSerializer.Deserialize<Room>(json) is { } r) rooms.Add(r);
+                            break;
+                        case "Section":
+                            if (JsonSerializer.Deserialize<Section>(json) is { } s) sections.Add(s);
+                            break;
+                        case "Payment":
+                            if (JsonSerializer.Deserialize<Payment>(json) is { } p) payments.Add(p);
+                            break;
+                        case "Expense":
+                            if (JsonSerializer.Deserialize<Expense>(json) is { } ex) expenses.Add(ex);
+                            break;
+                        case "RosterStudent":
+                            if (JsonSerializer.Deserialize<RosterStudent>(json) is { } rs) roster.Add(rs);
+                            break;
+                        case "CashTurnover":
+                            if (JsonSerializer.Deserialize<CashTurnover>(json) is { } trn) turnovers.Add(trn);
+                            break;
+                        case "AuditLog":
+                            if (JsonSerializer.Deserialize<AuditLog>(json) is { } aud) audits.Add(aud);
+                            break;
+                        case "Disbursement":
+                            if (JsonSerializer.Deserialize<Disbursement>(json) is { } d) disbursements.Add(d);
+                            break;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore transient pull error
+            }
+        }
+
+        return new SyncPullResult(
+            DateTime.UtcNow.Ticks.ToString(),
+            rooms,
             Array.Empty<RoomMember>(),
-            Array.Empty<Section>(),
-            Array.Empty<Payment>(),
-            Array.Empty<Expense>(),
-            Array.Empty<RosterStudent>(),
-            Array.Empty<CashTurnover>(),
-            Array.Empty<AuditLog>(),
-            Array.Empty<string>()));
+            sections,
+            payments,
+            expenses,
+            roster,
+            turnovers,
+            audits,
+            Array.Empty<string>(),
+            disbursements);
+    }
+
+    private async Task<List<JsonNode>> ListWorkspaceDocsAsync(string uid, string token, CancellationToken ct)
+    {
+        var list = new List<JsonNode>();
+        if (string.IsNullOrWhiteSpace(_options.FirebaseProjectId)) return list;
+        var url = $"https://firestore.googleapis.com/v1/projects/{_options.FirebaseProjectId}/databases/(default)/documents/userWorkspaces/{Uri.EscapeDataString(uid)}/items?pageSize=300";
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var resp = await _http.SendAsync(req, ct);
+        if (!resp.IsSuccessStatusCode) return list;
+        var root = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct));
+        if (root?["documents"] is JsonArray docs)
+        {
+            foreach (var d in docs)
+            {
+                if (d?["fields"] is { } fields) list.Add(fields);
+            }
+        }
+        return list;
+    }
+
+    private async Task<bool> UpsertWorkspaceDocAsync(
+        string uid,
+        string entityType,
+        string entityId,
+        string roomId,
+        long updatedAt,
+        string payloadJson,
+        string? signingSecret,
+        string token,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_options.FirebaseProjectId)) return false;
+        try
+        {
+            var docId = $"{entityType}_{entityId}";
+            var url = $"https://firestore.googleapis.com/v1/projects/{_options.FirebaseProjectId}/databases/(default)/documents/userWorkspaces/{Uri.EscapeDataString(uid)}/items/{Uri.EscapeDataString(docId)}";
+            var fields = new Dictionary<string, object>
+            {
+                ["roomId"] = new { stringValue = roomId },
+                ["entityType"] = new { stringValue = entityType },
+                ["entityId"] = new { stringValue = entityId },
+                ["updatedAt"] = new { integerValue = updatedAt.ToString() },
+                ["payloadJson"] = new { stringValue = payloadJson }
+            };
+            if (!string.IsNullOrWhiteSpace(signingSecret))
+            {
+                fields["signingSecret"] = new { stringValue = signingSecret };
+            }
+            using var req = new HttpRequestMessage(HttpMethod.Patch, url)
+            {
+                Content = JsonContent.Create(new { fields })
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var resp = await _http.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public Task<MediaUploadUrlResult> RequestUploadUrlAsync(string roomId, string fileName, string contentType, CancellationToken ct = default)
     {

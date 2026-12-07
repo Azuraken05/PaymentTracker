@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:models="clr-namespace:PaymentTracker.Core.Models;assembly=PaymentTracker.Core"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.AssistantChatPage"
+             x:DataType="vm:AssistantChatViewModel"
+             Title="Ask your ledger">
+    <Grid RowDefinitions="Auto,*,Auto">
+        <!-- Header / Quota Banner -->
+        <Border Style="{DynamicResource HeroCard}" Margin="16,12,16,8" Padding="14">
+            <Grid ColumnDefinitions="*,Auto">
+                <VerticalStackLayout Spacing="2">
+                    <Label Text="Ledger Assistant" FontFamily="JakartaBold" FontSize="17" TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                    <Label Text="Grounded RAG answers with exact server numbers" FontSize="12" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.82" />
+                </VerticalStackLayout>
+                <Border Grid.Column="1" BackgroundColor="#26FFFFFF" StrokeThickness="0" StrokeShape="RoundRectangle 99" Padding="10,4" VerticalOptions="Center">
+                    <Label Text="{Binding QuotaBadgeText}" FontSize="11" TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Body -->
+        <ScrollView Grid.Row="1" Padding="16,4,16,12">
+            <VerticalStackLayout Spacing="12">
+                <!-- Offline / Disabled Banner -->
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding HasDisabledReason}" Padding="14">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="{Binding DisabledReason}" TextColor="{DynamicResource WarningColor}" FontSize="13" FontFamily="JakartaSemiBold" />
+                        <Button Text="Upgrade Plan" Style="{DynamicResource AccentButton}" IsVisible="{Binding ShowUpgradeCta}" Command="{Binding OpenPaywallCommand}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- One-time Privacy Consent -->
+                <Border Style="{DynamicResource LedgerCard}" IsVisible="{Binding NeedsConsent}" Padding="16">
+                    <VerticalStackLayout Spacing="10">
+                        <Label Text="Privacy &amp; AI Disclosure" FontFamily="JakartaBold" FontSize="15" />
+                        <Label Text="Ledger Assistant sends summarized ledger records (receipt numbers, amounts, and minimized payer initials) over HTTPS to answer your question. Numbers are always computed deterministically by the server."
+                               Style="{DynamicResource MutedLabel}"
+                               FontSize="13" />
+                        <Button Text="Accept &amp; Enable Assistant" Style="{DynamicResource AccentButton}" Command="{Binding AcceptConsentCommand}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Suggested Starter Questions -->
+                <VerticalStackLayout Spacing="8" IsVisible="{Binding CanAsk}" BindableLayout.ItemsSource="{Binding StarterQuestions}">
+                    <BindableLayout.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <Button Text="{Binding .}"
+                                    Style="{DynamicResource SecondaryButton}"
+                                    FontSize="13"
+                                    HorizontalOptions="Fill"
+                                    Command="{Binding Source={RelativeSource AncestorType={x:Type vm:AssistantChatViewModel}}, Path=AskStarterCommand}"
+                                    CommandParameter="{Binding .}" />
+                        </DataTemplate>
+                    </BindableLayout.ItemTemplate>
+                </VerticalStackLayout>
+
+                <!-- Messages -->
+                <VerticalStackLayout Spacing="10" BindableLayout.ItemsSource="{Binding Messages}">
+                    <BindableLayout.ItemTemplate>
+                        <DataTemplate x:DataType="vm:AssistantChatMessage">
+                            <Border Style="{DynamicResource LedgerCard}" Padding="14">
+                                <VerticalStackLayout Spacing="8">
+                                    <Label Text="{Binding IsUser, StringFormat='{0}'}" IsVisible="False" />
+                                    <Label Text="{Binding Text}" FontSize="14" />
+                                    <FlexLayout Wrap="Wrap"
+                                                IsVisible="{Binding HasCitations}"
+                                                BindableLayout.ItemsSource="{Binding Citations}">
+                                        <BindableLayout.ItemTemplate>
+                                            <DataTemplate x:DataType="models:AssistantCitation">
+                                                <Border BackgroundColor="#1A047857" Stroke="{DynamicResource AccentColor}" StrokeThickness="1" StrokeShape="RoundRectangle 99" Padding="10,4" Margin="0,4,6,0">
+                                                    <Border.GestureRecognizers>
+                                                        <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:AssistantChatViewModel}}, Path=OpenCitationCommand}"
+                                                                              CommandParameter="{Binding .}" />
+                                                    </Border.GestureRecognizers>
+                                                    <Label Text="{Binding Label}" FontSize="11" TextColor="{DynamicResource AccentColor}" FontFamily="JakartaSemiBold" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </BindableLayout.ItemTemplate>
+                                    </FlexLayout>
+                                </VerticalStackLayout>
+                            </Border>
+                        </DataTemplate>
+                    </BindableLayout.ItemTemplate>
+                </VerticalStackLayout>
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <!-- Input Bar -->
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" Padding="16,8,16,16">
+            <Border Style="{DynamicResource InputFieldBorder}" Padding="10,2">
+                <Entry Placeholder="Ask about collections, unpaid, refunds..."
+                       Text="{Binding QuestionText}"
+                       IsEnabled="{Binding CanAsk}"
+                       ReturnType="Send"
+                       ReturnCommand="{Binding SendCommand}" />
+            </Border>
+            <Button Grid.Column="1"
+                    Text="{x:Static design:Icons.Send}"
+                    FontFamily="MaterialSymbols"
+                    Style="{DynamicResource AccentButton}"
+                    WidthRequest="48"
+                    HeightRequest="48"
+                    IsEnabled="{Binding CanAsk}"
+                    Command="{Binding SendCommand}" />
+        </Grid>
+
+        <controls:LoadingOverlay Grid.RowSpan="3" />
+    </Grid>
+</ContentPage>

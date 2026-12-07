@@ -843,6 +843,7 @@ public static class ClientApiEndpoints
             ClaimsPrincipal user,
             ServerDatabase db,
             IHubContext<RoomsHub> hub,
+            PaymentTracker.Server.Services.LedgerVectorIndexer indexer,
             CancellationToken ct) =>
         {
             var uid = JwtTokenService.GetUserId(user);
@@ -855,13 +856,19 @@ public static class ClientApiEndpoints
                 return Results.Forbid();
             }
 
+            string roomOrgId = string.Empty;
             await using (var archCmd = conn.CreateCommand())
             {
-                archCmd.CommandText = "SELECT IsArchived, IsDeleted FROM Rooms WHERE Id = $id LIMIT 1;";
+                archCmd.CommandText = "SELECT IsArchived, IsDeleted, RoomJson FROM Rooms WHERE Id = $id LIMIT 1;";
                 archCmd.Parameters.AddWithValue("$id", id);
                 await using var r = await archCmd.ExecuteReaderAsync(ct);
                 if (!await r.ReadAsync(ct) || r.GetInt32(1) == 1) return Results.NotFound();
                 if (r.GetInt32(0) == 1) return Results.Forbid();
+                try
+                {
+                    roomOrgId = JsonSerializer.Deserialize<Room>(r.GetString(2))?.OrgId ?? string.Empty;
+                }
+                catch { }
             }
 
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
@@ -1014,6 +1021,18 @@ public static class ClientApiEndpoints
             await tx.CommitAsync(ct);
             if (accepted > 0)
             {
+                foreach (var item in req.Items)
+                {
+                    if (rejectedIds.Contains(item.Id)) continue;
+                    try
+                    {
+                        await indexer.IndexSyncedItemAsync(roomOrgId, id, item, ct);
+                    }
+                    catch
+                    {
+                        // Indexing must never fail sync commit
+                    }
+                }
                 await hub.Clients.Group(RoomsHub.GroupName(id)).SendAsync("RoomChanged", id, ct);
             }
             return Results.Ok(new SyncPushResult(accepted, conflicts, latestSeq.ToString(), rejectedIds));

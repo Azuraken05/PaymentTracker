@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --surface: #f8fafc;
   --surface-container: #ffffff;
   --on-surface: #0f172a;
@@ -13,6 +14,10 @@
   --success: #15803d;
   --warning: #b45309;
   --danger: #b91c1c;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -167,6 +172,25 @@ code, .mono { font-family: "JetBrains Mono", monospace; font-variant-numeric: ta
   padding: 10px 0;
 }
 .input-box textarea { resize: vertical; min-height: 76px; }
+.input-box select,
+select {
+  background-color: var(--surface);
+  color: var(--on-surface);
+}
+select option,
+select optgroup {
+  background-color: var(--surface-container);
+  color: var(--on-surface);
+}
+select option:checked {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--on-surface-muted);
+  opacity: 0.85;
+}
 
 /* Buttons */
 .btn {

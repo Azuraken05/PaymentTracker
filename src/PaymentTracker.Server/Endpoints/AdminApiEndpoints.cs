@@ -630,8 +630,34 @@ public static class AdminApiEndpoints
                 targetIsAdmin = r.GetInt32(1) == 1;
             }
 
+            bool isSoleCoAdmin = false;
+            await using (var coCmd = conn.CreateCommand())
+            {
+                coCmd.CommandText = """
+                    SELECT m.OrgId,
+                           (SELECT COUNT(1) FROM OrgMembers m2
+                            WHERE m2.OrgId = m.OrgId AND m2.Role = $co AND m2.IsDeleted = 0 AND m2.IsSuspended = 0) AS Cnt
+                    FROM OrgMembers m
+                    WHERE (m.UserId = $uid OR LOWER(m.UserEmail) = LOWER($email))
+                      AND m.Role = $co AND m.IsDeleted = 0 AND m.IsSuspended = 0;
+                    """;
+                coCmd.Parameters.AddWithValue("$co", (int)OrgRole.CoAdmin);
+                coCmd.Parameters.AddWithValue("$uid", uid);
+                coCmd.Parameters.AddWithValue("$email", targetEmail);
+                await using var cr = await coCmd.ExecuteReaderAsync(ct);
+                while (await cr.ReadAsync(ct))
+                {
+                    if (cr.GetInt32(1) <= 1)
+                    {
+                        isSoleCoAdmin = true;
+                        break;
+                    }
+                }
+            }
+
             var callerId = JwtTokenService.GetUserId(caller) ?? string.Empty;
-            var guard = AdminUserGuardRails.ValidateDeleteUser(callerId, true, uid, targetIsAdmin, false, 99);
+            var guard = AdminUserGuardRails.ValidateDeleteUser(
+                callerId, true, uid, targetIsAdmin, isSoleCoAdmin, isSoleCoAdmin ? 1 : 99);
             if (!guard.Allowed) return Results.BadRequest(new { message = guard.Error });
 
             var now = DateTime.UtcNow.Ticks;

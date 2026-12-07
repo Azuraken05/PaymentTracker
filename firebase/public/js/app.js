@@ -38,10 +38,12 @@ import {
   idbPutMany,
   loadOrgConfig,
   onFirebaseAuthChange,
+  pushWorkspaceItem,
   setSecret,
+  syncWorkspaceAll,
   uploadProofToCloudinary,
   verifyChangeLogChain
-} from "./db.js?v=6";
+} from "./db.js?v=7";
 import {
   buildPortableBackupJson,
   downloadTextFile,
@@ -119,7 +121,9 @@ function applyTheme() {
   const t = isDark ? { ...pal.dark } : { ...pal.light };
   if (isDark && state.theme.amoled) t.surface = "#000000";
 
+  document.documentElement.dataset.theme = isDark ? "dark" : "light";
   const root = document.documentElement.style;
+  root.setProperty("color-scheme", isDark ? "dark" : "light");
   root.setProperty("--surface", t.surface);
   root.setProperty("--surface-container", t.container);
   root.setProperty("--on-surface", t.on);
@@ -190,12 +194,58 @@ function applyOrgBranding() {
   if (logoEl && state.orgConfig?.LogoUrl) logoEl.src = state.orgConfig.LogoUrl;
 }
 
+const STORE_TO_ENTITY = {
+  rooms: "Room",
+  sections: "Section",
+  payments: "Payment",
+  expenses: "Expense",
+  disbursements: "Disbursement",
+  roster: "RosterStudent",
+  turnovers: "CashTurnover",
+  audits: "AuditLog"
+};
+
+async function saveWorkspaceItem(store, item, secret = null) {
+  await idbPut(store, item);
+  const entityType = STORE_TO_ENTITY[store];
+  if (entityType && state.mode === "cloud") {
+    await pushWorkspaceItem(entityType, item, secret);
+  }
+}
+
+async function saveWorkspaceItems(store, items) {
+  await idbPutMany(store, items);
+  const entityType = STORE_TO_ENTITY[store];
+  if (entityType && state.mode === "cloud") {
+    for (const item of items || []) {
+      await pushWorkspaceItem(entityType, item);
+    }
+  }
+}
+
 window.addEventListener("online", async () => {
   updateSyncChip(true);
-  await flushSyncOutbox().catch(() => {});
+  if (state.mode === "cloud" && state.user) {
+    await syncWorkspaceAll().catch(() => {});
+  } else {
+    await flushSyncOutbox().catch(() => {});
+  }
   await reloadData();
+  renderView();
 });
 window.addEventListener("offline", () => updateSyncChip(false));
+
+document.getElementById("sync-status-chip")?.addEventListener("click", async () => {
+  if (!navigator.onLine) return;
+  updateSyncChip(true);
+  if (state.mode === "cloud" && state.user) {
+    await syncWorkspaceAll().catch(() => {});
+  } else {
+    await flushSyncOutbox().catch(() => {});
+  }
+  await reloadData();
+  renderView();
+});
 
 function activeRoom() {
   const r = state.cash.rooms.find((x) => x.Id === state.activeRoomId) || state.cash.rooms[0] || null;
@@ -248,8 +298,9 @@ async function ensureDefaultWorkspace(namePrefix) {
     DefaultJoinRole: 1,
     IsLocalWorkspace: state.mode !== "cloud"
   };
-  await setSecret(roomId, randomHex(32));
-  await idbPut("rooms", room);
+  const roomSecret = randomHex(32);
+  await setSecret(roomId, roomSecret);
+  await saveWorkspaceItem("rooms", room, roomSecret);
   await addAudit(room.Id, null, room.Name, null, "ROOM_CREATED", `Initialized workspace "${room.Name}".`);
   state.activeRoomId = roomId;
   localStorage.setItem("pt_web_room_id", roomId);
@@ -260,7 +311,7 @@ async function ensureDefaultWorkspace(namePrefix) {
 async function addAudit(roomId, sectionId, sectionName, receiptNo, actionType, details) {
   const ticks = nowTicksPair();
   const actor = actorMeta();
-  await idbPut("audits", {
+  await saveWorkspaceItem("audits", {
     Id: crypto.randomUUID(),
     CreatedAt: ticks.num,
     UpdatedAt: ticks.num,
@@ -373,7 +424,12 @@ async function enterShell() {
   const firstName = state.user?.displayName?.split(" ")[0] || "";
   state.orgConfig = await loadOrgConfig(state.user?.email || "");
   applyOrgBranding();
-  await flushSyncOutbox().catch(() => {});
+  if (state.mode === "cloud" && state.user) {
+    updateSyncChip(true);
+    await syncWorkspaceAll().catch(() => {});
+  } else {
+    await flushSyncOutbox().catch(() => {});
+  }
   await ensureDefaultWorkspace(firstName);
   if (state.mode === "cloud" && state.user) {
     state.entitlement = await fetchEntitlementSummary(state.user);
@@ -1028,7 +1084,7 @@ function renderFolderDetail(main, room, sectionId) {
     const before = { MergeGrossToParent: sec.MergeGrossToParent };
     sec.MergeGrossToParent = e.target.checked;
     sec.UpdatedAt = nowTicksPair().num;
-    await idbPut("sections", sec);
+    await saveWorkspaceItem("sections", sec);
     await addAudit(room.Id, sec.Id, sec.Name, null, "FOLDER_MERGE_UPDATED", `MergeGrossToParent set to ${sec.MergeGrossToParent}.`);
     await appendChangeLog({ entityType: "Folder", entityId: sec.Id, operation: "Update", beforeObj: before, afterObj: { MergeGrossToParent: sec.MergeGrossToParent }, changedFields: ["MergeGrossToParent"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
@@ -1062,7 +1118,7 @@ function renderFolderDetail(main, room, sectionId) {
       exp.Status = 1;
       exp.VoidReason = reason.trim();
       exp.VoidedAt = nowTicksPair().num;
-      await idbPut("expenses", exp);
+      await saveWorkspaceItem("expenses", exp);
       await addAudit(room.Id, sec.Id, sec.Name, null, "EXPENSE_VOIDED", `Voided expense ${exp.Title} (${formatPhp(exp.Amount)}): ${reason}`);
       await appendChangeLog({ entityType: "Expense", entityId: exp.Id, operation: "Update", beforeObj: before, afterObj: { Status: 1, VoidReason: exp.VoidReason, Amount: exp.Amount }, changedFields: ["Status", "VoidReason"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
       await reloadData();
@@ -1078,7 +1134,7 @@ function renderFolderDetail(main, room, sectionId) {
       disb.Status = 1;
       disb.VoidReason = reason.trim();
       disb.VoidedAt = nowTicksPair().num;
-      await idbPut("disbursements", disb);
+      await saveWorkspaceItem("disbursements", disb);
       await addAudit(room.Id, sec.Id, sec.Name, null, "DISBURSEMENT_VOIDED", `Voided ${disb.Type} to ${disb.PayeeName} (${formatPhp(disb.Amount)}): ${reason}`);
       await appendChangeLog({ entityType: "Disbursement", entityId: disb.Id, operation: "Update", beforeObj: before, afterObj: { Status: 1, VoidReason: disb.VoidReason, Amount: disb.Amount }, changedFields: ["Status", "VoidReason"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
       await reloadData();
@@ -1143,7 +1199,7 @@ function openFolderModal(roomId, parentSectionId) {
       DueDate: null,
       MergeGrossToParent: false
     };
-    await idbPut("sections", sec);
+    await saveWorkspaceItem("sections", sec);
     await addAudit(roomId, sec.Id, sec.Name, null, "FOLDER_CREATED", `Created ${parentSectionId ? "subfolder" : "folder"} "${sec.Name}".`);
     await appendChangeLog({ entityType: "Folder", entityId: sec.Id, operation: "Create", afterObj: { Name: sec.Name, TargetFeeAmount: sec.TargetFeeAmount }, changedFields: ["Name", "TargetFeeAmount"], actorName: actorMeta().name, actorRole: "Owner", roomId });
     await reloadData();
@@ -1459,7 +1515,7 @@ function openPaymentModal(room, sec, prefillStudent = null) {
         ActorRole: actor.role
       };
       payment.Signature = await computePaymentSignature(secret, payment);
-      await idbPut("payments", payment);
+      await saveWorkspaceItem("payments", payment);
       await addAudit(room.Id, sec.Id, sec.Name, payment.ReceiptNo, "PAYMENT_RECORDED", `Issued ${payment.ReceiptNo} to ${vp.fn} ${vp.ln} (${formatPhp(amount)}, ${mode}).`);
       await appendChangeLog({ entityType: "Payment", entityId: payment.Id, operation: "Create", afterObj: { ReceiptNo: payment.ReceiptNo, Student: `${vp.fn} ${vp.ln}`, Amount: amount, Items: workingItems.length }, changedFields: ["ReceiptNo", "Amount", "Items"], actorName: actor.name, actorRole: "Owner", roomId: room.Id });
       issuedPayments.push(payment);
@@ -1563,7 +1619,7 @@ function openReceiptModal(room, sec, p) {
     p.VoidReason = reason.trim();
     p.VoidedAt = nowTicksPair().num;
     p.UpdatedAt = p.VoidedAt;
-    await idbPut("payments", p);
+    await saveWorkspaceItem("payments", p);
     await addAudit(room.Id, sec.Id, sec.Name, p.ReceiptNo, "PAYMENT_VOIDED", `Voided ${p.ReceiptNo}: ${reason}`);
     await appendChangeLog({ entityType: "Payment", entityId: p.Id, operation: "Update", beforeObj: before, afterObj: { Status: 2, VoidReason: p.VoidReason, Amount: p.Amount }, changedFields: ["Status", "VoidReason"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
@@ -1628,7 +1684,7 @@ function openDisbursementModal(room, sec) {
       ActorName: actor.name,
       ActorRole: actor.role
     };
-    await idbPut("disbursements", disb);
+    await saveWorkspaceItem("disbursements", disb);
     await addAudit(room.Id, sec.Id, sec.Name, linkedReceiptNo, disb.Type === "Refund" ? "REFUND_ISSUED" : "DISBURSEMENT_CREATED", `Released ${formatPhp(disb.Amount)} (${disb.Type}) to ${disb.PayeeName}.`);
     await appendChangeLog({ entityType: "Disbursement", entityId: disb.Id, operation: "Create", afterObj: { Type: disb.Type, PayeeName: disb.PayeeName, Amount: disb.Amount }, changedFields: ["Type", "PayeeName", "Amount"], actorName: actor.name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
@@ -1666,7 +1722,7 @@ function openReconciliationModal(room, sec, fin) {
     await setSecret(room.Id, secret);
     const trn = { Id: crypto.randomUUID(), CreatedAt: ticks.num, UpdatedAt: ticks.num, IsDeleted: false, RoomId: room.Id, SlipNo: generateTurnoverSlipNo(), CollectorId: actor.id, CollectorName: actor.name, OwnerId: room.OwnerUserId, ExpectedAmount: fin.net, CountedAmount: counted, Variance: variance, Note: note, Status: 3, Signature: "" };
     trn.Signature = await computeTurnoverSignature(secret, trn);
-    await idbPut("turnovers", trn);
+    await saveWorkspaceItem("turnovers", trn);
     await addAudit(room.Id, sec.Id, sec.Name, trn.SlipNo, "RECONCILIATION_CLOSED", `Closed "${sec.Name}": Expected ${formatPhp(fin.net)}, Counted ${formatPhp(counted)}, Variance ${formatPhp(variance)}.`);
     await appendChangeLog({ entityType: "Reconciliation", entityId: trn.Id, operation: "Create", afterObj: { SlipNo: trn.SlipNo, ExpectedAmount: fin.net, CountedAmount: counted, Variance: variance }, changedFields: ["ExpectedAmount", "CountedAmount", "Variance"], actorName: actor.name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
@@ -1716,7 +1772,7 @@ function openExpenseModal(room, sec) {
       ActorName: actor.name,
       ActorRole: actor.role
     };
-    await idbPut("expenses", exp);
+    await saveWorkspaceItem("expenses", exp);
     await addAudit(room.Id, sec.Id, sec.Name, null, "EXPENSE_RECORDED", `Recorded expense "${exp.Title}" (${formatPhp(exp.Amount)}).`);
     await appendChangeLog({ entityType: "Expense", entityId: exp.Id, operation: "Create", afterObj: { Title: exp.Title, Category: exp.Category, Amount: exp.Amount }, changedFields: ["Title", "Category", "Amount"], actorName: actor.name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
@@ -1749,7 +1805,7 @@ function openRosterStudentModal(room, sec) {
     const rowId = crypto.randomUUID();
     const fn = document.getElementById("ms-fn").value.trim();
     const ln = document.getElementById("ms-ln").value.trim();
-    await idbPut("roster", { Id: rowId, CreatedAt: ticks.num, UpdatedAt: ticks.num, SyncState: 0, IsDeleted: false, RoomId: room.Id, SectionId: sec.Id, FirstName: fn, LastName: ln, StudentNumber: sn.normalized });
+    await saveWorkspaceItem("roster", { Id: rowId, CreatedAt: ticks.num, UpdatedAt: ticks.num, SyncState: 0, IsDeleted: false, RoomId: room.Id, SectionId: sec.Id, FirstName: fn, LastName: ln, StudentNumber: sn.normalized });
     await appendChangeLog({ entityType: "Roster", entityId: rowId, operation: "Create", afterObj: { Name: `${fn} ${ln}`, StudentNumber: sn.normalized }, changedFields: ["FirstName", "LastName", "StudentNumber"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
     closeModal();
@@ -1794,7 +1850,7 @@ function openBulkRosterModal(room, sec) {
       if (!snRes.valid) { skipped++; continue; }
       items.push({ Id: crypto.randomUUID(), CreatedAt: ticks.num, UpdatedAt: ticks.num, SyncState: 0, IsDeleted: false, RoomId: room.Id, SectionId: sec.Id, FirstName: fn, LastName: ln, StudentNumber: snRes.normalized });
     }
-    await idbPutMany("roster", items);
+    await saveWorkspaceItems("roster", items);
     await appendChangeLog({ entityType: "Roster", entityId: sec.Id, operation: "Create", afterObj: { Imported: items.length, SkippedInvalid: skipped }, changedFields: ["BulkRosterImport"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
     await reloadData();
     closeModal();
@@ -2029,7 +2085,7 @@ function renderCashCount(main, room) {
       Signature: ""
     };
     trn.Signature = await computeTurnoverSignature(secret, trn);
-    await idbPut("turnovers", trn);
+    await saveWorkspaceItem("turnovers", trn);
     await addAudit(room.Id, null, room.Name, trn.SlipNo, "CASH_TURNOVER_CONFIRMED", `Saved day-close cash snapshot ${trn.SlipNo} (${formatPhp(counted)}).`);
     await reloadData();
     renderCashCount(main, room);
@@ -2313,7 +2369,7 @@ function renderSettings(main, room) {
     room.RequireProofPhotoForOnline = document.getElementById("set-req-proof").checked;
     room.IsArchived = document.getElementById("set-archived").checked;
     room.UpdatedAt = nowTicksPair().num;
-    await idbPut("rooms", room);
+    await saveWorkspaceItem("rooms", room);
     await addAudit(room.Id, null, room.Name, null, "ROOM_SETTINGS_UPDATED", "Updated room branding & settings.");
     await reloadData();
     renderSettings(main, room);
@@ -2343,15 +2399,15 @@ function renderSettings(main, room) {
     try {
       const txt = await file.text();
       const b = parsePortableBackupJson(txt);
-      await idbPut("rooms", b.Room);
+      await saveWorkspaceItem("rooms", b.Room, b.RoomSigningSecret || null);
       if (b.RoomSigningSecret) await setSecret(b.Room.Id, b.RoomSigningSecret);
-      await idbPutMany("sections", b.Sections);
-      await idbPutMany("payments", b.Payments);
-      await idbPutMany("expenses", b.Expenses);
-      await idbPutMany("disbursements", b.Disbursements || []);
-      await idbPutMany("roster", b.RosterStudents);
-      await idbPutMany("turnovers", b.CashTurnovers);
-      await idbPutMany("audits", b.AuditLogs);
+      await saveWorkspaceItems("sections", b.Sections);
+      await saveWorkspaceItems("payments", b.Payments);
+      await saveWorkspaceItems("expenses", b.Expenses);
+      await saveWorkspaceItems("disbursements", b.Disbursements || []);
+      await saveWorkspaceItems("roster", b.RosterStudents);
+      await saveWorkspaceItems("turnovers", b.CashTurnovers);
+      await saveWorkspaceItems("audits", b.AuditLogs);
       state.activeRoomId = b.Room.Id;
       localStorage.setItem("pt_web_room_id", b.Room.Id);
       await reloadData();
@@ -2422,8 +2478,9 @@ function openRoomSwitcherModal() {
       EnabledPaymentModes: "Cash,GCash,Maya,GoTyme,Bank Transfer,Other Online",
       RequireProofPhotoForOnline: false, DefaultJoinRole: 1, IsLocalWorkspace: state.mode !== "cloud"
     };
-    await setSecret(roomId, randomHex(32));
-    await idbPut("rooms", room);
+    const roomSecret = randomHex(32);
+    await setSecret(roomId, roomSecret);
+    await saveWorkspaceItem("rooms", room, roomSecret);
     state.activeRoomId = roomId;
     localStorage.setItem("pt_web_room_id", roomId);
     await reloadData();

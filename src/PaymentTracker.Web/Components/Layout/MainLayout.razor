@@ -164,6 +164,12 @@ else
             <NavLink class="pt-nav-link" href="/tracker" style="width:auto;padding:8px;"><MaterialIcon Name="fact_check" /></NavLink>
             <NavLink class="pt-nav-link" href="/settings" style="width:auto;padding:8px;"><MaterialIcon Name="tune" /></NavLink>
         </nav>
+
+        <LedgerAssistantFab RoomId="@Session.Current.ActiveRoomId"
+                            IsOnline="@(Session.Current.Connectivity != ConnectivityState.Offline)"
+                            IsAuthenticated="@Session.Current.IsAuthenticated"
+                            OnCitationClick="HandleCitationClick"
+                            OnUpgradeClick='() => Nav.NavigateTo("/settings")' />
     </div>
 }
 
@@ -300,6 +306,16 @@ else
             await Session.GetAccessTokenAsync(), await Session.GetRefreshTokenAsync()));
         pendingVerify = false;
         await Sync.SynchronizeAsync(true);
+    }
+
+    private void HandleCitationClick(AssistantCitation citation)
+    {
+        if (!string.IsNullOrWhiteSpace(citation.SectionId))
+        {
+            Nav.NavigateTo($"/folder/{Uri.EscapeDataString(citation.SectionId)}");
+            return;
+        }
+        Nav.NavigateTo(citation.EntityType == "AuditLog" ? "/tracker" : "/ledger");
     }
 
     private async Task SignOutAsync()

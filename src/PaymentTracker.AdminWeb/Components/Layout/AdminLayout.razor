@@ -7,7 +7,7 @@
 @inject AdminSessionService AdminSession
 @inject NavigationManager Nav
 
-@if (!Session.Current.IsAuthenticated || !Session.Current.EmailVerified)
+@if (!Session.Current.IsAuthenticated || (!Session.Current.EmailVerified && !Session.Current.IsPlatformAdmin))
 {
     <div class="pt-auth-page admin-theme">
         <div class="pt-auth-box">
@@ -237,6 +237,10 @@ else
                 </div>
                 @Body
             </main>
+            <LedgerAssistantFab OrgId="@Session.Current.ActingOrgId"
+                                IsOnline="true"
+                                IsAuthenticated="@Session.Current.IsAuthenticated"
+                                OnCitationClick="HandleAssistantCitation" />
         </div>
     };
 
@@ -276,8 +280,19 @@ else
                 </div>
                 @Body
             </main>
+            <LedgerAssistantFab OrgId="@(currentOrg?.Id ?? Session.Current.ActiveOrgId)"
+                                IsOnline="true"
+                                IsAuthenticated="@Session.Current.IsAuthenticated"
+                                OnCitationClick="HandleAssistantCitation" />
         </div>
     };
+
+    private void HandleAssistantCitation(AssistantCitation citation)
+    {
+        Nav.NavigateTo(Session.Current.IsCoAdmin || !string.IsNullOrWhiteSpace(Session.Current.ActingOrgId)
+            ? "/admin/org/tracker"
+            : "/admin/platform/orgs");
+    }
 
     private void ExitOrgContextAsync()
     {
@@ -321,7 +336,7 @@ else
             var res = await CloudApi.LoginAsync(cleanEmail, password);
             if (!res.Success) { err = res.ErrorMessage ?? "Sign in failed."; return; }
             await Session.SetCloudSessionAsync(res);
-            if (!res.EmailVerified) { pendingVerify = true; return; }
+            if (!res.EmailVerified && !Session.Current.IsPlatformAdmin) { pendingVerify = true; return; }
             await OrgCoord.EnsureSeededAsync();
             currentOrg = await OrgCoord.GetTargetOrgAsync();
             if (Session.Current.IsPlatformAdmin)

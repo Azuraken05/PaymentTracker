@@ -84,9 +84,27 @@ public sealed class AdminTwoTierIntegrationTests
         var editMemResp = await coClient.PatchAsJsonAsync($"/orgs/org-a/members/{offReg.UserId}", new { FullName = "Pedro Updated", Role = OrgRole.OfficerApproved });
         editMemResp.EnsureSuccessStatusCode();
 
-        // Guard rail: cannot remove last Co-Admin of org-a
+        // Guard rail: cannot remove last Co-Admin of org-a (org endpoint OR global delete)
         var delLastCo = await platClient.DeleteAsync($"/orgs/org-a/members/{coReg.UserId}");
         Assert.Equal(HttpStatusCode.BadRequest, delLastCo.StatusCode);
+
+        var platDelLastCo = await platClient.DeleteAsync($"/api/admin/users/{coReg.UserId}");
+        Assert.Equal(HttpStatusCode.BadRequest, platDelLastCo.StatusCode);
+
+        // Guard rail: self-delete refused for both Co-Admin and Platform Admin
+        var coSelfDel = await coClient.DeleteAsync($"/orgs/org-a/members/{coReg.UserId}");
+        Assert.Equal(HttpStatusCode.BadRequest, coSelfDel.StatusCode);
+
+        var usersJson = await platClient.GetStringAsync("/api/admin/users?q=admin@paymenttracker.local");
+        var platUserId = JsonDocument.Parse(usersJson).RootElement[0].GetProperty("id").GetString()!;
+        var platSelfDel = await platClient.DeleteAsync($"/api/admin/users/{platUserId}");
+        Assert.Equal(HttpStatusCode.BadRequest, platSelfDel.StatusCode);
+
+        // Guard rail: Co-Admin cannot delete a Platform Admin (cross-tier refusal)
+        var addPlatToOrg = await platClient.PostAsJsonAsync("/orgs/org-a/members", new { UserId = platUserId, FullName = "Platform Admin", Email = "admin@paymenttracker.local", Role = OrgRole.OfficerApproved });
+        addPlatToOrg.EnsureSuccessStatusCode();
+        var coDelPlat = await coClient.DeleteAsync($"/orgs/org-a/members/{platUserId}");
+        Assert.Equal(HttpStatusCode.Forbidden, coDelPlat.StatusCode);
 
         // Co-Admin deletes Pedro from org-a -> 204 NoContent, global account still exists for Platform Admin
         var delMemResp = await coClient.DeleteAsync($"/orgs/org-a/members/{offReg.UserId}?reason=Graduated");

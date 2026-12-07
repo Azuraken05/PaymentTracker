@@ -28,6 +28,16 @@ public partial class App : Application
     {
         InitializeComponent();
 
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            System.Diagnostics.Debug.WriteLine($"Unobserved task exception: {args.Exception}");
+            args.SetObserved();
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            System.Diagnostics.Debug.WriteLine($"Unhandled domain exception: {args.ExceptionObject}");
+        };
+
         _services = services;
         _themeService = themeService;
         _session = session;
@@ -45,17 +55,31 @@ public partial class App : Application
 
         Connectivity.Current.ConnectivityChanged += async (_, e) =>
         {
-            var isOnline = e.NetworkAccess == NetworkAccess.Internet;
-            _session.SetConnectivity(isOnline ? ConnectivityState.Online : ConnectivityState.Offline);
-            if (isOnline)
+            try
             {
-                await _syncEngine.SynchronizeAsync(true);
+                var isOnline = e.NetworkAccess == NetworkAccess.Internet;
+                _session.SetConnectivity(isOnline ? ConnectivityState.Online : ConnectivityState.Offline);
+                if (isOnline)
+                {
+                    await _syncEngine.SynchronizeAsync(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Connectivity sync failed: {ex}");
             }
         };
 
         _realtime.RoomChanged += async (_, _) =>
         {
-            await _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
+            try
+            {
+                await _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Realtime sync failed: {ex}");
+            }
         };
         _realtime.MemberRevoked += async (_, roomId) => await _syncEngine.WipeRevokedRoomAsync(roomId);
         _realtime.RoomDeleted += async (_, roomId) => await _syncEngine.WipeRevokedRoomAsync(roomId);
@@ -64,14 +88,21 @@ public partial class App : Application
         {
             MainThread.BeginInvokeOnMainThread(async () =>
             {
-                var page = Windows.FirstOrDefault()?.Page;
-                if (page is not null)
+                try
                 {
-                    await page.DisplayAlertAsync("Access Removed", "Your access to the active room was revoked or the room was deleted.", "OK");
+                    var page = Windows.FirstOrDefault()?.Page;
+                    if (page is not null)
+                    {
+                        await page.DisplayAlertAsync("Access Removed", "Your access to the active room was revoked or the room was deleted.", "OK");
+                    }
+                    if (Shell.Current is not null)
+                    {
+                        await Shell.Current.GoToAsync("//Home");
+                    }
                 }
-                if (Shell.Current is not null)
+                catch (Exception ex)
                 {
-                    await Shell.Current.GoToAsync("//Home");
+                    System.Diagnostics.Debug.WriteLine($"ActiveRoomRevoked UI error: {ex}");
                 }
             });
         };
@@ -79,7 +110,14 @@ public partial class App : Application
 
     protected override Window CreateWindow(IActivationState? activationState)
     {
-        _session.InitializeAsync().GetAwaiter().GetResult();
+        try
+        {
+            _session.InitializeAsync().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Session init fallback: {ex}");
+        }
 
         Page rootPage;
         if (!_session.Current.IsAuthenticated || string.IsNullOrWhiteSpace(_session.Current.UserId))
@@ -112,9 +150,21 @@ public partial class App : Application
         }
 
         StartForegroundSyncTimer();
-        _ = _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
+        _ = SafeSyncAsync();
 
         return new Window(rootPage);
+    }
+
+    private async Task SafeSyncAsync()
+    {
+        try
+        {
+            await _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Background sync failed: {ex}");
+        }
     }
 
     protected override void OnSleep()
@@ -128,15 +178,22 @@ public partial class App : Application
     {
         base.OnResume();
         StartForegroundSyncTimer();
-        _ = _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
+        _ = SafeSyncAsync();
 
         if (_appLock.ShouldRequireUnlockOnResume())
         {
             MainThread.BeginInvokeOnMainThread(async () =>
             {
-                if (Shell.Current is not null)
+                try
                 {
-                    await Shell.Current.GoToAsync(nameof(AppLockPage));
+                    if (Shell.Current is not null)
+                    {
+                        await Shell.Current.GoToAsync(nameof(AppLockPage));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Resume unlock nav error: {ex}");
                 }
             });
         }
@@ -148,8 +205,7 @@ public partial class App : Application
         {
             _syncTimer = Dispatcher.CreateTimer();
             _syncTimer.Interval = TimeSpan.FromSeconds(60);
-            _syncTimer.Tick += async (_, _) =>
-                await _syncEngine.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet);
+            _syncTimer.Tick += async (_, _) => await SafeSyncAsync();
         }
         if (!_syncTimer.IsRunning)
         {

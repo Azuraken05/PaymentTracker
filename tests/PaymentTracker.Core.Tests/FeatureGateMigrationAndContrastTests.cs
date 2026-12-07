@@ -48,6 +48,21 @@ public sealed class FeatureGateMigrationAndContrastTests
         };
         Assert.False(gate.IsRoomOverLimitReadOnly([expiredMonthly], room1, [room1, room2, room3]));
         Assert.True(gate.IsRoomOverLimitReadOnly([expiredMonthly], room3, [room1, room2, room3]));
+
+        // Ledger Assistant quota tiers: Free=20, Pro=500, OrgLicense=5000
+        Assert.Equal(FeatureGateStatus.Allowed, gate.Check(Feature.LedgerAssistant, [], room1, currentCount: 19).Status);
+        Assert.Equal(FeatureGateStatus.LimitReached, gate.Check(Feature.LedgerAssistant, [], room1, currentCount: 20).Status);
+        Assert.Equal(FeatureGateStatus.Allowed, gate.Check(Feature.LedgerAssistant, [roomPro], room1, currentCount: 20).Status);
+        Assert.Equal(FeatureGateStatus.LimitReached, gate.Check(Feature.LedgerAssistant, [roomPro], room1, currentCount: 500).Status);
+
+        var orgLicense = new Entitlement
+        {
+            Scope = "Org:org-sti",
+            Plan = PlanTier.OrgLicense,
+            Source = EntitlementSource.OrgLicense
+        };
+        Assert.Equal(FeatureGateStatus.Allowed, gate.Check(Feature.LedgerAssistant, [orgLicense], room1, currentCount: 500).Status);
+        Assert.Equal(FeatureGateStatus.LimitReached, gate.Check(Feature.LedgerAssistant, [orgLicense], room1, currentCount: 5000).Status);
     }
 
     [Fact]

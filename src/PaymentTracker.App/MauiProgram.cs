@@ -55,6 +55,15 @@ public static class MauiProgram
             preferredMode = CloudBackendMode.Firebase;
         }
         DotEnvLoader.LoadFromAppOrRepoRoot();
+        try
+        {
+            using var envStream = FileSystem.Current.OpenAppPackageFileAsync("app.env").GetAwaiter().GetResult();
+            DotEnvLoader.LoadFromStream(envStream);
+        }
+        catch
+        {
+            // app.env is optional if environment variables are supplied
+        }
         var cloudOptions = new CloudOptions
         {
             PreferredMode = preferredMode,
@@ -90,6 +99,9 @@ public static class MauiProgram
         // Cloud API & Realtime (dynamically switches between FirebaseCloudinaryCloudApi, HttpCloudApi, and SimulatedCloudApi)
         builder.Services.AddHttpClient<HttpCloudApi>()
             .AddStandardResilienceHandler();
+        builder.Services.AddHttpClient<HttpAssistantClient>()
+            .AddStandardResilienceHandler();
+        builder.Services.AddSingleton<IAssistantClient>(sp => sp.GetRequiredService<HttpAssistantClient>());
         builder.Services.AddHttpClient<FirebaseCloudinaryCloudApi>()
             .AddStandardResilienceHandler();
         builder.Services.AddSingleton<SimulatedRealtimeBus>();
@@ -141,6 +153,7 @@ public static class MauiProgram
         builder.Services.AddTransient<BackupRestoreViewModel>();
         builder.Services.AddTransient<PaywallViewModel>();
         builder.Services.AddTransient<AppLockViewModel>();
+        builder.Services.AddTransient<AssistantChatViewModel>();
 
         // Pages
         builder.Services.AddTransient<WelcomePage>();
@@ -169,6 +182,7 @@ public static class MauiProgram
         builder.Services.AddTransient<BackupRestorePage>();
         builder.Services.AddTransient<PaywallPage>();
         builder.Services.AddTransient<AppLockPage>();
+        builder.Services.AddTransient<AssistantChatPage>();
 
         return builder.Build();
     }

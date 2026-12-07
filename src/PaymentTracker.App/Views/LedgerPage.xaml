@@ -53,6 +53,7 @@
             </CollectionView.ItemTemplate>
         </CollectionView>
 
+        <controls:AssistantFabView Grid.RowSpan="3" />
         <controls:LoadingOverlay Grid.RowSpan="3" />
     </Grid>
 </ContentPage>

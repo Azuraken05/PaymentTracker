@@ -40,6 +40,8 @@ builder.Services.AddSingleton<ILocalWorkspaceStore>(_ => new SqliteWorkspaceStor
 builder.Services.AddSingleton<IFeatureGate, FeatureGate>();
 
 builder.Services.AddHttpClient<HttpCloudApi>();
+builder.Services.AddHttpClient<HttpAssistantClient>();
+builder.Services.AddScoped<IAssistantClient>(sp => sp.GetRequiredService<HttpAssistantClient>());
 builder.Services.AddHttpClient<FirebaseCloudinaryCloudApi>();
 builder.Services.AddSingleton<SimulatedRealtimeBus>();
 builder.Services.AddSingleton<SignalRRoomRealtimeClient>();

@@ -3,6 +3,8 @@
 @inject ICloudApi CloudApi
 @inject ISessionService Session
 @inject AdminOrgCoordinator OrgCoord
+@inject CloudOptions CloudOpts
+@inject HttpClient Http
 
 @if (org is null || !AdminUserGuardRails.CanAccessOrg(Session.Current.IsPlatformAdmin, Session.Current.IsCoAdmin, Session.Current.ActiveOrgId, org.Id))
 {
@@ -51,6 +53,21 @@ else
             <div class="pt-pill @(testOk ? "ok" : "bad")">@testResult</div>
         }
     </div>
+
+    <div class="pt-card pt-stack">
+        <strong>Ledger Assistant (AI) Org Governance</strong>
+        <div class="small muted">Control whether officers and auditors in @org.Name can query the online RAG Ledger Assistant.</div>
+        <label class="pt-row"><input type="checkbox" @bind="assistantEnabled" /><span>Enable Ledger Assistant for @org.Name</span></label>
+        <div>
+            <label class="small muted">Allowed Roles (comma-separated)</label>
+            <input class="pt-input" @bind="assistantRoles" placeholder="Owner,Collector,Auditor,CoAdmin,PlatformAdmin" />
+        </div>
+        <button type="button" class="pt-btn pt-btn-primary" @onclick="SaveAssistantSettingsAsync">Save Assistant Governance</button>
+        @if (!string.IsNullOrWhiteSpace(assistantSavedMsg))
+        {
+            <div class="pt-pill ok">@assistantSavedMsg</div>
+        }
+    </div>
 </div>
 }
 
@@ -61,12 +78,58 @@ else
     private string testInput = string.Empty;
     private string testResult = string.Empty;
     private bool testOk;
+    private bool assistantEnabled = true;
+    private string assistantRoles = "Owner,Collector,Auditor,CoAdmin,PlatformAdmin";
+    private string assistantSavedMsg = string.Empty;
 
     protected override async Task OnInitializedAsync()
     {
         org = await OrgCoord.GetTargetOrgAsync();
         if (org is null) return;
         policy = await Store.GetIdentityPolicyAsync(org.Id, null) ?? IdentityFormatPolicy.CreateDefaultSti(org.Id);
+        await LoadAssistantSettingsAsync();
+    }
+
+    private async Task LoadAssistantSettingsAsync()
+    {
+        if (org is null || string.IsNullOrWhiteSpace(CloudOpts.BaseUrl)) return;
+        var token = await Session.GetAccessTokenAsync();
+        if (string.IsNullOrWhiteSpace(token)) return;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{CloudOpts.BaseUrl.TrimEnd('/')}/orgs/{Uri.EscapeDataString(org.Id)}/assistant-settings");
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            using var resp = await Http.SendAsync(req);
+            if (resp.IsSuccessStatusCode)
+            {
+                var dto = await System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsync<OrgAssistantSettingsDto>(resp.Content);
+                if (dto is not null)
+                {
+                    assistantEnabled = dto.AssistantEnabled;
+                    assistantRoles = dto.AllowedRoles;
+                }
+            }
+        }
+        catch { }
+    }
+
+    private async Task SaveAssistantSettingsAsync()
+    {
+        if (org is null) return;
+        assistantSavedMsg = string.Empty;
+        if (!string.IsNullOrWhiteSpace(CloudOpts.BaseUrl))
+        {
+            var token = await Session.GetAccessTokenAsync();
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Put, $"{CloudOpts.BaseUrl.TrimEnd('/')}/orgs/{Uri.EscapeDataString(org.Id)}/assistant-settings");
+                req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+                req.Content = System.Net.Http.Json.JsonContent.Create(new OrgAssistantSettingsDto(assistantEnabled, assistantRoles, false));
+                await Http.SendAsync(req);
+            }
+        }
+        await OrgCoord.LogChangeAsync(org.Id, "OrgAssistantConfig", org.Id, ChangeOperation.Update, null, new { assistantEnabled, assistantRoles }, $"Updated Ledger Assistant org setting (Enabled={assistantEnabled})");
+        assistantSavedMsg = assistantEnabled ? "Ledger Assistant enabled for organization." : "Ledger Assistant disabled org-wide.";
     }
 
     private async Task SavePolicyAsync()

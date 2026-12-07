@@ -213,6 +213,45 @@ public sealed class ServerDatabase
                         CreatedAt INTEGER NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS IX_ServerChangeLogs_Org ON ChangeLogs(OrgId, CreatedAt);
+
+                    CREATE TABLE IF NOT EXISTS AssistantVectors (
+                        Id TEXT PRIMARY KEY NOT NULL,
+                        OrgId TEXT NOT NULL DEFAULT '',
+                        RoomId TEXT NOT NULL DEFAULT '',
+                        SectionId TEXT NOT NULL DEFAULT '',
+                        EntityType TEXT NOT NULL,
+                        EntityId TEXT NOT NULL,
+                        Label TEXT NOT NULL DEFAULT '',
+                        ContentText TEXT NOT NULL,
+                        VectorJson TEXT NOT NULL,
+                        UpdatedAt INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS IX_AssistantVectors_Scope ON AssistantVectors(OrgId, RoomId, EntityType);
+
+                    CREATE TABLE IF NOT EXISTS AssistantQueryLogs (
+                        Id TEXT PRIMARY KEY NOT NULL,
+                        OrgId TEXT NULL,
+                        UserId TEXT NOT NULL,
+                        RoomId TEXT NULL,
+                        Question TEXT NOT NULL,
+                        AnswerPreview TEXT NOT NULL,
+                        RouteType TEXT NOT NULL,
+                        RowsCited TEXT NOT NULL,
+                        TokensIn INTEGER NOT NULL DEFAULT 0,
+                        TokensOut INTEGER NOT NULL DEFAULT 0,
+                        ModelId TEXT NOT NULL,
+                        CreatedAt INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS IX_AssistantQueryLogs_User ON AssistantQueryLogs(UserId, CreatedAt);
+                    CREATE INDEX IF NOT EXISTS IX_AssistantQueryLogs_Org ON AssistantQueryLogs(OrgId, CreatedAt);
+
+                    CREATE TABLE IF NOT EXISTS OrgAssistantConfigs (
+                        OrgId TEXT PRIMARY KEY NOT NULL,
+                        AssistantEnabled INTEGER NOT NULL DEFAULT 1,
+                        AllowedRoles TEXT NOT NULL DEFAULT 'Owner,Collector,Auditor,CoAdmin,PlatformAdmin',
+                        ConsentAccepted INTEGER NOT NULL DEFAULT 0,
+                        UpdatedAt INTEGER NOT NULL
+                    );
                     """;
                 await ddl.ExecuteNonQueryAsync(ct);
             }

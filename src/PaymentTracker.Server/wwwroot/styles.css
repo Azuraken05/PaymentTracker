@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --surface: #f8fafc;
   --surface-container: #ffffff;
   --on-surface: #0f172a;
@@ -14,6 +15,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --surface: #0b1120;
   --surface-container: #131c31;
   --on-surface: #f1f5f9;
@@ -117,7 +119,7 @@ code, .mono {
   font-weight: 600;
 }
 
-input {
+input, select {
   padding: 10px 12px;
   border-radius: 12px;
   border: 1px solid var(--outline);
@@ -125,6 +127,23 @@ input {
   color: var(--on-surface);
   font-family: inherit;
   font-size: 14px;
+}
+
+select option,
+select optgroup {
+  background-color: var(--surface-container);
+  color: var(--on-surface);
+}
+
+select option:checked {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--on-surface-muted);
+  opacity: 0.85;
 }
 
 .btn {

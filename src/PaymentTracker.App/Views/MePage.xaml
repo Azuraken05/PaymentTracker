@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
              xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
              xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
              x:Class="PaymentTracker.App.Views.MePage"
              x:DataType="vm:MeViewModel"
              Title="Me">
+    <Grid>
     <ScrollView>
         <VerticalStackLayout Padding="16" Spacing="14" MaximumWidthRequest="720" HorizontalOptions="Center">
 
@@ -103,4 +105,6 @@
             <Button Text="Sign Out / Switch Mode" Style="{DynamicResource SecondaryButton}" Command="{Binding SignOutCommand}" />
         </VerticalStackLayout>
     </ScrollView>
+    <controls:AssistantFabView />
+    </Grid>
 </ContentPage>

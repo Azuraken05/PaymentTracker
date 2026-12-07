@@ -16,18 +16,32 @@ public partial class AppLockPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        await _vm.UnlockCommand.ExecuteAsync(null);
+        try
+        {
+            await _vm.UnlockCommand.ExecuteAsync(null);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
     }
 
     private async void OnUnlocked(object? sender, EventArgs e)
     {
-        if (Shell.Current is not null && Shell.Current.Navigation.ModalStack.Contains(this))
+        try
         {
-            await Shell.Current.Navigation.PopModalAsync();
+            if (Shell.Current is not null && Shell.Current.Navigation.ModalStack.Contains(this))
+            {
+                await Shell.Current.Navigation.PopModalAsync();
+            }
+            else if (Shell.Current is not null && Navigation.NavigationStack.Contains(this))
+            {
+                await Shell.Current.GoToAsync("..");
+            }
         }
-        else if (Shell.Current is not null && Navigation.NavigationStack.Contains(this))
+        catch (Exception ex)
         {
-            await Shell.Current.GoToAsync("..");
+            System.Diagnostics.Debug.WriteLine(ex);
         }
     }
 }

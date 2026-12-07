@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --surface: #f8fafc;
   --container: #ffffff;
   --on-surface: #0f172a;
@@ -17,6 +18,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --surface: #0b1120;
   --container: #131c31;
   --on-surface: #f1f5f9;
@@ -161,6 +163,23 @@ html, body {
   background: var(--surface);
   color: var(--on-surface);
   font: inherit;
+}
+select option,
+select optgroup,
+.pt-select option,
+.pt-select optgroup {
+  background-color: var(--container);
+  color: var(--on-surface);
+}
+select option:checked,
+.pt-select option:checked {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+.pt-input::placeholder,
+.pt-textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
 }
 
 .pt-pill {
@@ -455,4 +474,112 @@ table.pt-table th { font-size: 12px; text-transform: uppercase; color: var(--mut
   border-radius: 20px;
   padding: 28px;
   text-align: center;
+}
+
+/* Ledger Assistant Floating FAB & Chat Sheet */
+.pt-assistant-fab {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 950;
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  border: none;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.28);
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+.pt-assistant-fab:hover { transform: translateY(-2px); }
+.pt-assistant-fab.disabled {
+  background: var(--outline);
+  color: var(--muted);
+  cursor: not-allowed;
+  opacity: 0.72;
+  transform: none;
+}
+.pt-assistant-sheet {
+  position: fixed;
+  right: 20px;
+  bottom: 88px;
+  z-index: 960;
+  width: min(420px, calc(100vw - 32px));
+  max-height: min(600px, calc(100vh - 120px));
+  background: var(--container);
+  border: 1px solid var(--outline);
+  border-radius: 20px;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pt-assistant-head {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--outline);
+  background: var(--hero);
+  color: var(--on-hero);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pt-assistant-body {
+  padding: 14px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pt-assistant-msg {
+  padding: 10px 12px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.pt-assistant-msg.user {
+  align-self: flex-end;
+  max-width: 85%;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.pt-assistant-msg.bot {
+  align-self: flex-start;
+  max-width: 94%;
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  color: var(--on-surface);
+}
+.pt-citation-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.pt-citation-chip {
+  border: 1px solid var(--accent);
+  background: rgba(4, 120, 87, 0.1);
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pt-assistant-foot {
+  padding: 10px 12px;
+  border-top: 1px solid var(--outline);
+  display: flex;
+  gap: 8px;
+  background: var(--container);
+}
+@media (max-width: 768px) {
+  .pt-assistant-fab { bottom: 78px; right: 16px; }
+  .pt-assistant-sheet { bottom: 144px; right: 16px; }
 }

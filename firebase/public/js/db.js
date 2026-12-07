@@ -475,6 +475,124 @@ export async function verifyChangeLogChain(logs) {
   return { valid: brokenIds.length === 0, total: ordered.length, verified: ordered.length - brokenIds.length, brokenIds };
 }
 
+const WORKSPACE_STORE_MAP = {
+  Room: "rooms",
+  Section: "sections",
+  Payment: "payments",
+  Expense: "expenses",
+  Disbursement: "disbursements",
+  RosterStudent: "roster",
+  CashTurnover: "turnovers",
+  AuditLog: "audits"
+};
+
+export async function pushWorkspaceItem(entityType, item, secret = null) {
+  if (!item || !item.Id || !WORKSPACE_STORE_MAP[entityType]) return false;
+  const docId = `${entityType}_${item.Id}`;
+  const payload = {
+    roomId: String(item.RoomId || item.Id),
+    entityType,
+    entityId: String(item.Id),
+    updatedAt: Number(item.UpdatedAt || item.CreatedAt || Date.now()),
+    payloadJson: JSON.stringify(item),
+    ...(secret ? { signingSecret: String(secret) } : {})
+  };
+  const uid = fbAuth.currentUser?.uid;
+  if (navigator.onLine && uid) {
+    try {
+      await setDoc(doc(fbDb, "userWorkspaces", uid, "items", docId), payload);
+      return true;
+    } catch {
+      // Queue in outbox below
+    }
+  }
+  await idbPut("syncOutbox", {
+    Id: `ws_${docId}`,
+    Store: "workspace",
+    DocId: docId,
+    Payload: payload,
+    CreatedAt: Number(item.UpdatedAt || item.CreatedAt || Date.now())
+  });
+  return false;
+}
+
+export async function pullAllWorkspaceItems() {
+  if (!navigator.onLine || !fbAuth.currentUser) return { pulled: 0, updated: 0, remoteKeys: new Set() };
+  const uid = fbAuth.currentUser.uid;
+  const snap = await getDocs(collection(fbDb, "userWorkspaces", uid, "items"));
+  let pulled = 0;
+  let updated = 0;
+  const remoteKeys = new Set();
+
+  for (const d of snap.docs) {
+    pulled++;
+    remoteKeys.add(d.id);
+    const data = d.data() || {};
+    const entityType = data.entityType;
+    const store = WORKSPACE_STORE_MAP[entityType];
+    if (!store || !data.payloadJson) continue;
+    let remote;
+    try {
+      remote = JSON.parse(data.payloadJson);
+    } catch {
+      continue;
+    }
+    if (!remote || !remote.Id) continue;
+
+    const local = await idbGet(store, remote.Id);
+    const remoteTs = Number(remote.UpdatedAt || remote.CreatedAt || 0);
+    const localTs = Number(local?.UpdatedAt || local?.CreatedAt || 0);
+    let shouldApply = !local;
+    if (!shouldApply) {
+      if (entityType === "Payment" || entityType === "Expense" || entityType === "Disbursement") {
+        const remoteVoid = Number(remote.Status) === 1;
+        const localVoid = Number(local.Status) === 1;
+        shouldApply = (remoteVoid && !localVoid) || (!localVoid && remoteTs >= localTs);
+      } else {
+        shouldApply = remoteTs >= localTs;
+      }
+    }
+
+    if (shouldApply) {
+      await idbPut(store, remote);
+      updated++;
+    }
+    if (entityType === "Room" && data.signingSecret) {
+      const existingSecret = await getSecret(remote.Id);
+      if (!existingSecret) {
+        await setSecret(remote.Id, data.signingSecret);
+      }
+    }
+  }
+
+  return { pulled, updated, remoteKeys };
+}
+
+export async function syncWorkspaceAll() {
+  if (!navigator.onLine || !fbAuth.currentUser) {
+    return { pulled: 0, updated: 0, pushed: 0 };
+  }
+  await flushSyncOutbox();
+  const { pulled, updated, remoteKeys } = await pullAllWorkspaceItems();
+  let pushed = 0;
+
+  for (const [entityType, store] of Object.entries(WORKSPACE_STORE_MAP)) {
+    const localRows = await idbGetAll(store).catch(() => []);
+    for (const row of localRows) {
+      if (!row || !row.Id) continue;
+      const key = `${entityType}_${row.Id}`;
+      if (!remoteKeys.has(key)) {
+        const secret = entityType === "Room" ? await getSecret(row.Id) : null;
+        if (await pushWorkspaceItem(entityType, row, secret)) {
+          pushed++;
+        }
+      }
+    }
+  }
+
+  return { pulled, updated, pushed };
+}
+
 export async function flushSyncOutbox() {
   const items = await idbGetAll("syncOutbox").catch(() => []);
   if (!navigator.onLine || !fbAuth.currentUser || !items.length) return items.length;
@@ -483,6 +601,8 @@ export async function flushSyncOutbox() {
     try {
       if (item.Store === "changeLogs") {
         await setDoc(doc(fbDb, "changeLogs", item.Id), item.Payload);
+      } else if (item.Store === "workspace" && item.DocId) {
+        await setDoc(doc(fbDb, "userWorkspaces", fbAuth.currentUser.uid, "items", item.DocId), item.Payload);
       }
       await idbDelete("syncOutbox", item.Id);
       remaining--;

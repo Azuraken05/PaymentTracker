@@ -144,7 +144,8 @@ public enum Feature
     CustomReceiptBranding = 4,
     CashTurnoverApproval = 5,
     ProTheme = 6,
-    RemoveAds = 7
+    RemoveAds = 7,
+    LedgerAssistant = 8
 }
 
 public enum ThemeMode

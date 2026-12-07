@@ -26,9 +26,22 @@ public static class DotEnvLoader
     public static string Get(string key, string fallback = "") =>
         Environment.GetEnvironmentVariable(key) ?? fallback;
 
-    private static void ParseAndSet(string path)
+    private static void ParseAndSet(string path) => ParseLines(File.ReadAllLines(path));
+
+    public static void LoadFromStream(Stream stream)
     {
-        foreach (var raw in File.ReadAllLines(path))
+        using var reader = new StreamReader(stream);
+        var lines = new List<string>();
+        while (reader.ReadLine() is { } line)
+        {
+            lines.Add(line);
+        }
+        ParseLines(lines);
+    }
+
+    private static void ParseLines(IEnumerable<string> lines)
+    {
+        foreach (var raw in lines)
         {
             var line = raw.Trim();
             if (string.IsNullOrEmpty(line) || line.StartsWith('#')) continue;

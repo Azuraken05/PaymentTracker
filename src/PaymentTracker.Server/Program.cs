@@ -25,6 +25,21 @@ builder.Services.PostConfigure<AdminSeedOptions>(opts =>
     if (string.IsNullOrWhiteSpace(opts.Email) && !string.IsNullOrWhiteSpace(envEmail)) opts.Email = envEmail;
     if (string.IsNullOrWhiteSpace(opts.Password) && !string.IsNullOrWhiteSpace(envPw)) opts.Password = envPw;
 });
+builder.Services.Configure<AssistantOptions>(builder.Configuration.GetSection("AssistantOptions"));
+builder.Services.PostConfigure<AssistantOptions>(opts =>
+{
+    var groqKey = DotEnvLoader.Get("GROQ_API_KEY");
+    var geminiKey = DotEnvLoader.Get("GEMINI_API_KEY");
+    if (string.IsNullOrWhiteSpace(opts.Groq.ApiKey) && !string.IsNullOrWhiteSpace(groqKey)) opts.Groq.ApiKey = groqKey;
+    if (string.IsNullOrWhiteSpace(opts.Gemini.ApiKey) && !string.IsNullOrWhiteSpace(geminiKey)) opts.Gemini.ApiKey = geminiKey;
+});
+
+builder.Services.AddHttpClient<GroqLlmProvider>();
+builder.Services.AddHttpClient<GeminiEmbeddingProvider>();
+builder.Services.AddSingleton<ILlmProvider>(sp => sp.GetRequiredService<GroqLlmProvider>());
+builder.Services.AddSingleton<IEmbeddingProvider>(sp => sp.GetRequiredService<GeminiEmbeddingProvider>());
+builder.Services.AddSingleton<LedgerVectorIndexer>();
+builder.Services.AddSingleton<LedgerAssistantService>();
 
 builder.Services.AddSingleton<ServerDatabase>();
 builder.Services.AddSingleton<JwtTokenService>();
@@ -103,6 +118,7 @@ app.UseAuthorization();
 
 app.MapClientEndpoints();
 app.MapAdminEndpoints();
+app.MapAssistantEndpoints();
 app.MapHub<RoomsHub>("/hubs/rooms");
 app.MapFallbackToFile("/admin/{**slug}", "index.html");
 

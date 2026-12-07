@@ -85,6 +85,9 @@
                                     StrokeThickness="0"
                                     StrokeShape="RoundRectangle 99"
                                     Padding="10,4">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Command="{Binding SyncNowCommand}" />
+                                </Border.GestureRecognizers>
                                 <Label Text="{Binding SyncChipText}"
                                        FontSize="12"
                                        TextColor="{DynamicResource OnHeroSurfaceColor}" />
@@ -93,36 +96,45 @@
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- Quick Actions Row -->
-                <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="8">
-                    <Border Style="{DynamicResource LedgerCard}" Padding="10,12">
+                <!-- Quick Actions Grid (6 actions matching Web UI) -->
+                <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+                    <Border Grid.Row="0" Grid.Column="0" Style="{DynamicResource LedgerCard}" Padding="10,12">
                         <Border.GestureRecognizers>
                             <TapGestureRecognizer Command="{Binding QuickNewPaymentCommand}" />
                         </Border.GestureRecognizers>
                         <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
                             <Label Text="{x:Static design:Icons.Payments}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource AccentColor}" />
-                            <Label Text="New Pay" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
+                            <Label Text="New Payment" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
                         </VerticalStackLayout>
                     </Border>
-                    <Border Grid.Column="1" Style="{DynamicResource LedgerCard}" Padding="10,12">
+                    <Border Grid.Row="0" Grid.Column="1" Style="{DynamicResource LedgerCard}" Padding="10,12">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding QuickReleaseCashCommand}" />
+                        </Border.GestureRecognizers>
+                        <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                            <Label Text="{x:Static design:Icons.Outbound}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource DangerColor}" />
+                            <Label Text="Release Cash" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
+                        </VerticalStackLayout>
+                    </Border>
+                    <Border Grid.Row="0" Grid.Column="2" Style="{DynamicResource LedgerCard}" Padding="10,12">
                         <Border.GestureRecognizers>
                             <TapGestureRecognizer Command="{Binding QuickScanCommand}" />
                         </Border.GestureRecognizers>
                         <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
                             <Label Text="{x:Static design:Icons.QrCodeScanner}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource PrimaryColor}" />
-                            <Label Text="Scan QR" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
+                            <Label Text="Verify QR" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
                         </VerticalStackLayout>
                     </Border>
-                    <Border Grid.Column="2" Style="{DynamicResource LedgerCard}" Padding="10,12">
+                    <Border Grid.Row="1" Grid.Column="0" Style="{DynamicResource LedgerCard}" Padding="10,12">
                         <Border.GestureRecognizers>
                             <TapGestureRecognizer Command="{Binding QuickAddExpenseCommand}" />
                         </Border.GestureRecognizers>
                         <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
                             <Label Text="{x:Static design:Icons.TrendingDown}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource WarningColor}" />
-                            <Label Text="Expense" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
+                            <Label Text="Add Expense" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
                         </VerticalStackLayout>
                     </Border>
-                    <Border Grid.Column="3" Style="{DynamicResource LedgerCard}" Padding="10,12">
+                    <Border Grid.Row="1" Grid.Column="1" Style="{DynamicResource LedgerCard}" Padding="10,12">
                         <Border.GestureRecognizers>
                             <TapGestureRecognizer Command="{Binding QuickCashCountCommand}" />
                         </Border.GestureRecognizers>
@@ -131,30 +143,119 @@
                             <Label Text="Cash Count" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
                         </VerticalStackLayout>
                     </Border>
+                    <Border Grid.Row="1" Grid.Column="2" Style="{DynamicResource LedgerCard}" Padding="10,12">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding QuickTrackerCommand}" />
+                        </Border.GestureRecognizers>
+                        <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                            <Label Text="{x:Static design:Icons.FactCheck}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource AccentColor}" />
+                            <Label Text="CRUD Tracker" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
+                        </VerticalStackLayout>
+                    </Border>
                 </Grid>
 
-                <!-- Today Strip -->
+                <!-- 4 KPI Cards (2x2 Grid matching Web UI) -->
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="10">
+                    <Border Grid.Row="0" Grid.Column="0" Style="{DynamicResource LedgerCard}" Padding="14">
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="GROSS COLLECTED" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                            <Label Text="{Binding GrossCollectedText}" Style="{DynamicResource MonoLabel}" FontSize="18" FontFamily="JetBrainsMonoSemiBold" />
+                            <Label Text="{Binding TodayReceiptSubtitle}" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                        </VerticalStackLayout>
+                    </Border>
+                    <Border Grid.Row="0" Grid.Column="1" Style="{DynamicResource LedgerCard}" Padding="14">
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="EXPENSES + RELEASES" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                            <Label Text="{Binding TotalOutText}" Style="{DynamicResource MonoLabel}" FontSize="18" FontFamily="JetBrainsMonoSemiBold" />
+                            <Label Text="{Binding OutBreakdownText}" FontSize="11" Style="{DynamicResource MutedLabel}" LineBreakMode="TailTruncation" />
+                        </VerticalStackLayout>
+                    </Border>
+                    <Border Grid.Row="1" Grid.Column="0" Style="{DynamicResource LedgerCard}" Padding="14">
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="NET FUND BALANCE" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                            <Label Text="{Binding NetBalanceText}" Style="{DynamicResource MonoLabel}" FontSize="18" FontFamily="JetBrainsMonoSemiBold" TextColor="{DynamicResource AccentColor}" />
+                            <Label Text="{Binding CashOnHandSubtitle}" FontSize="11" Style="{DynamicResource MutedLabel}" LineBreakMode="TailTruncation" />
+                        </VerticalStackLayout>
+                    </Border>
+                    <Border Grid.Row="1" Grid.Column="1" Style="{DynamicResource LedgerCard}" Padding="14">
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="CLOUD PROOFS" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                            <Label Text="{Binding CloudProofsCount, StringFormat='{0}'}" Style="{DynamicResource MonoLabel}" FontSize="18" FontFamily="JetBrainsMonoSemiBold" />
+                            <Label Text="Cloudinary verified" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+
+                <!-- Cash-In vs Cash-Out Breakdown -->
                 <Border Style="{DynamicResource LedgerCard}" Padding="16">
-                    <Grid ColumnDefinitions="*,*,*">
-                        <VerticalStackLayout Spacing="2">
-                            <Label Text="TODAY" FontSize="11" Style="{DynamicResource MutedLabel}" />
-                            <Label Text="{Binding TodayReceiptCount, StringFormat='{0} receipts'}" Style="{DynamicResource MonoLabel}" FontSize="15" />
-                        </VerticalStackLayout>
-                        <VerticalStackLayout Grid.Column="1" Spacing="2">
-                            <Label Text="CASH ON HAND" FontSize="11" Style="{DynamicResource MutedLabel}" />
-                            <Label Text="{Binding CashOnHandText}" Style="{DynamicResource MonoLabel}" FontSize="15" />
-                        </VerticalStackLayout>
-                        <VerticalStackLayout Grid.Column="2" Spacing="2">
-                            <Label Text="SYNC QUEUE" FontSize="11" Style="{DynamicResource MutedLabel}" />
-                            <Label Text="{Binding PendingSyncCount, StringFormat='{0} pending'}" Style="{DynamicResource MonoLabel}" FontSize="15" />
-                        </VerticalStackLayout>
-                    </Grid>
+                    <VerticalStackLayout Spacing="10">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="Cash-In vs Cash-Out" FontFamily="JakartaSemiBold" FontSize="15" />
+                            <Label Grid.Column="1" Text="Net = Gross - Exp - Out" FontSize="11" Style="{DynamicResource MutedLabel}" VerticalTextAlignment="Center" />
+                        </Grid>
+                        <Grid ColumnDefinitions="92,*,Auto" ColumnSpacing="10">
+                            <Label Text="Cash In" FontSize="12" Style="{DynamicResource MutedLabel}" VerticalTextAlignment="Center" />
+                            <ProgressBar Grid.Column="1" Progress="{Binding CashInProgress}" ProgressColor="{DynamicResource SuccessColor}" VerticalOptions="Center" />
+                            <Label Grid.Column="2" Text="{Binding CashInBarText}" Style="{DynamicResource MonoLabel}" FontSize="12" />
+                        </Grid>
+                        <Grid ColumnDefinitions="92,*,Auto" ColumnSpacing="10">
+                            <Label Text="Expenses" FontSize="12" Style="{DynamicResource MutedLabel}" VerticalTextAlignment="Center" />
+                            <ProgressBar Grid.Column="1" Progress="{Binding ExpensesProgress}" ProgressColor="{DynamicResource WarningColor}" VerticalOptions="Center" />
+                            <Label Grid.Column="2" Text="{Binding ExpensesBarText}" Style="{DynamicResource MonoLabel}" FontSize="12" />
+                        </Grid>
+                        <Grid ColumnDefinitions="92,*,Auto" ColumnSpacing="10">
+                            <Label Text="Disbursements" FontSize="12" Style="{DynamicResource MutedLabel}" VerticalTextAlignment="Center" />
+                            <ProgressBar Grid.Column="1" Progress="{Binding DisbursementsProgress}" ProgressColor="{DynamicResource DangerColor}" VerticalOptions="Center" />
+                            <Label Grid.Column="2" Text="{Binding DisbursementsBarText}" Style="{DynamicResource MonoLabel}" FontSize="12" />
+                        </Grid>
+                    </VerticalStackLayout>
                 </Border>
 
-                <!-- Folders Header -->
-                <Grid ColumnDefinitions="*,Auto">
-                    <Label Text="Folders" Style="{DynamicResource SectionHeadingLabel}" />
-                    <Label Grid.Column="1" Text="Archived (Read-Only)" IsVisible="{Binding IsRoomArchived}" TextColor="{DynamicResource WarningColor}" FontFamily="JakartaSemiBold" />
+                <!-- Top Categories & Purposes -->
+                <Border Style="{DynamicResource LedgerCard}" Padding="16">
+                    <VerticalStackLayout Spacing="10">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="Top Categories &amp; Purposes" FontFamily="JakartaSemiBold" FontSize="15" />
+                            <Label Grid.Column="1" Text="Student No. Policy Active" FontSize="11" Style="{DynamicResource MutedLabel}" VerticalTextAlignment="Center" />
+                        </Grid>
+                        <Label Text="Record multi-item or single receipts to see category breakdowns."
+                               FontSize="12"
+                               Style="{DynamicResource MutedLabel}"
+                               IsVisible="{Binding HasNoCategoryTotals}" />
+                        <VerticalStackLayout Spacing="8"
+                                             IsVisible="{Binding HasCategoryTotals}"
+                                             BindableLayout.ItemsSource="{Binding CategoryTotals}">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate x:DataType="vm:HomeCategoryTile">
+                                    <Grid ColumnDefinitions="110,*,Auto" ColumnSpacing="10">
+                                        <Label Text="{Binding Name}" FontSize="12" Style="{DynamicResource MutedLabel}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                        <ProgressBar Grid.Column="1" Progress="{Binding Ratio}" ProgressColor="{DynamicResource PrimaryColor}" VerticalOptions="Center" />
+                                        <Label Grid.Column="2" Text="{Binding AmountText}" Style="{DynamicResource MonoLabel}" FontSize="12" />
+                                    </Grid>
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Collection Folders Header -->
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <Label Text="Collection Folders" Style="{DynamicResource SectionHeadingLabel}" VerticalTextAlignment="Center" />
+                    <Label Grid.Column="1" Text="Archived (Read-Only)" IsVisible="{Binding IsRoomArchived}" TextColor="{DynamicResource WarningColor}" FontFamily="JakartaSemiBold" VerticalTextAlignment="Center" />
+                    <Border Grid.Column="2"
+                            IsVisible="{Binding CanWriteInActiveRoom}"
+                            BackgroundColor="{DynamicResource PrimaryColor}"
+                            StrokeThickness="0"
+                            StrokeShape="RoundRectangle 10"
+                            Padding="12,7">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Command="{Binding QuickNewFolderCommand}" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="6">
+                            <Label Text="{x:Static design:Icons.CreateNewFolder}" FontFamily="MaterialSymbols" FontSize="16" TextColor="{DynamicResource OnHeroSurfaceColor}" VerticalTextAlignment="Center" />
+                            <Label Text="New Folder" FontSize="12" FontFamily="JakartaSemiBold" TextColor="{DynamicResource OnHeroSurfaceColor}" VerticalTextAlignment="Center" />
+                        </HorizontalStackLayout>
+                    </Border>
                 </Grid>
 
                 <Label Text="No folders yet. Open the Ledger tab to create your first collection folder."
@@ -200,6 +301,7 @@
                                ShowAds="{Binding ShowHomeAdBanner}"
                                AdUnitId="{Binding AdUnitId}" />
 
+        <controls:AssistantFabView Grid.Row="0" />
         <controls:LoadingOverlay Grid.RowSpan="2" />
     </Grid>
 </ContentPage>

@@ -15,6 +15,10 @@ public sealed class MonetizationOptions
 
     public int FreeMaxActiveCloudRooms { get; set; } = 2;
     public int FreeMaxMembersPerRoom { get; set; } = 3; // Owner + 2 members
+
+    public int FreeMonthlyAssistantQueries { get; set; } = 20;
+    public int ProMonthlyAssistantQueries { get; set; } = 500;
+    public int OrgMonthlyAssistantQueries { get; set; } = 5000;
 }
 
 public enum FeatureGateStatus
@@ -150,8 +154,31 @@ public sealed class FeatureGate : IFeatureGate
                 ? FeatureGateResult.Allow(feature)
                 : FeatureGateResult.NeedPro(feature, "Additional palettes and custom accent colors require Pro."),
             Feature.RemoveAds => FeatureGateResult.Allow(feature),
+            Feature.LedgerAssistant => CheckAssistantQuota(entitlements, room, currentCount),
             _ => FeatureGateResult.Allow(feature)
         };
+    }
+
+    private FeatureGateResult CheckAssistantQuota(
+        IReadOnlyList<Entitlement> entitlements,
+        Room? room,
+        int? currentCount)
+    {
+        var now = DateTime.UtcNow.Ticks;
+        var active = entitlements.Where(e => e.IsActive(now)).ToList();
+        var limit = active.Any(e => e.Plan == PlanTier.OrgLicense)
+            ? _options.OrgMonthlyAssistantQueries
+            : (HasProForRoom(entitlements, room) ? _options.ProMonthlyAssistantQueries : _options.FreeMonthlyAssistantQueries);
+
+        if (currentCount.HasValue && currentCount.Value >= limit)
+        {
+            return FeatureGateResult.HitLimit(
+                Feature.LedgerAssistant,
+                limit,
+                $"Monthly Ledger Assistant limit ({limit}) reached. Upgrade for higher capacity.");
+        }
+
+        return FeatureGateResult.Allow(Feature.LedgerAssistant);
     }
 
     public bool IsRoomOverLimitReadOnly(

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Controls.AssistantFabView"
+             HorizontalOptions="End"
+             VerticalOptions="End"
+             Margin="0,0,18,18"
+             InputTransparent="False">
+    <Border x:Name="FabBorder"
+            WidthRequest="56"
+            HeightRequest="56"
+            StrokeThickness="0"
+            StrokeShape="RoundRectangle 28"
+            BackgroundColor="{DynamicResource AccentColor}">
+        <Border.Shadow>
+            <Shadow Brush="#40000000" Offset="0,6" Radius="12" />
+        </Border.Shadow>
+        <Border.GestureRecognizers>
+            <TapGestureRecognizer Tapped="OnFabTapped" />
+        </Border.GestureRecognizers>
+        <Label x:Name="FabIcon"
+               Text="{x:Static design:Icons.Chat}"
+               FontFamily="MaterialSymbols"
+               FontSize="24"
+               TextColor="{DynamicResource OnAccentColor}"
+               HorizontalOptions="Center"
+               VerticalOptions="Center" />
+    </Border>
+</ContentView>

@@ -18,6 +18,11 @@ public sealed record HomeSectionTile(
     string? DueDateText,
     bool HasDueDate);
 
+public sealed record HomeCategoryTile(
+    string Name,
+    string AmountText,
+    double Ratio);
+
 public partial class HomeViewModel : BaseViewModel
 {
     private const string KeyUse24HourClock = "clock_use_24h";
@@ -48,13 +53,34 @@ public partial class HomeViewModel : BaseViewModel
     [ObservableProperty] private int _todayReceiptCount;
     [ObservableProperty] private string _cashOnHandText = "₱0.00";
     [ObservableProperty] private int _pendingSyncCount;
+    [ObservableProperty] private string _grossCollectedText = "₱0.00";
+    [ObservableProperty] private string _todayReceiptSubtitle = "0 receipt(s) today";
+    [ObservableProperty] private string _totalOutText = "₱0.00";
+    [ObservableProperty] private string _outBreakdownText = "Exp ₱0.00 · Out ₱0.00";
+    [ObservableProperty] private string _netBalanceText = "₱0.00";
+    [ObservableProperty] private string _cashOnHandSubtitle = "Cash on hand ₱0.00";
+    [ObservableProperty] private int _cloudProofsCount;
+    [ObservableProperty] private string _cashInBarText = "₱0.00";
+    [ObservableProperty] private string _expensesBarText = "₱0.00";
+    [ObservableProperty] private string _disbursementsBarText = "₱0.00";
+    [ObservableProperty] private double _cashInProgress;
+    [ObservableProperty] private double _expensesProgress;
+    [ObservableProperty] private double _disbursementsProgress;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoCategoryTotals))]
+    private bool _hasCategoryTotals;
+    public bool HasNoCategoryTotals => !HasCategoryTotals;
     [ObservableProperty] private bool _canWriteInActiveRoom = true;
     [ObservableProperty] private bool _isRoomArchived;
     [ObservableProperty] private bool _showHomeAdBanner;
     [ObservableProperty] private string _adUnitId = string.Empty;
     [ObservableProperty] private int _folderGridSpan = 1;
 
+    private bool _isAutoSyncing;
+    private DateTime _lastAutoSyncUtc = DateTime.MinValue;
+
     public ObservableCollection<HomeSectionTile> Folders { get; } = [];
+    public ObservableCollection<HomeCategoryTile> CategoryTotals { get; } = [];
     public bool HasNoFolders => Folders.Count == 0;
 
     private bool _use24HourClock;
@@ -153,6 +179,27 @@ public partial class HomeViewModel : BaseViewModel
 #endif
 
         Room? activeRoom = null;
+        if (!_isAutoSyncing &&
+            Connectivity.Current.NetworkAccess == NetworkAccess.Internet &&
+            !string.IsNullOrWhiteSpace(_session.Current.UserId) &&
+            (DateTime.UtcNow - _lastAutoSyncUtc).TotalSeconds > 10)
+        {
+            _isAutoSyncing = true;
+            _lastAutoSyncUtc = DateTime.UtcNow;
+            try
+            {
+                await _syncEngine.SynchronizeAsync(true);
+            }
+            catch
+            {
+                // Offline-first: continue with local SQLite data
+            }
+            finally
+            {
+                _isAutoSyncing = false;
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(_session.Current.ActiveRoomId))
         {
             activeRoom = await _store.GetRoomAsync(_session.Current.ActiveRoomId);
@@ -209,10 +256,57 @@ public partial class HomeViewModel : BaseViewModel
         var todayLocal = DateTime.Now.Date;
         TodayReceiptCount = payments.Count(p =>
             !p.IsDeleted &&
+            !p.IsVoided &&
             new DateTime(p.CreatedAt, DateTimeKind.Utc).ToLocalTime().Date == todayLocal);
+
+        var activePayments = payments.Where(p => !p.IsDeleted && !p.IsVoided).ToList();
+        var activeExpenses = expenses.Where(e => !e.IsDeleted && !e.IsVoided).ToList();
+        var activeDisbursements = disbursements.Where(d => !d.IsDeleted && !d.IsVoided).ToList();
+
+        var gross = activePayments.Sum(p => p.Amount);
+        var expTotal = activeExpenses.Sum(e => e.Amount);
+        var disbTotal = activeDisbursements.Sum(d => d.Amount);
+        var totalOut = expTotal + disbTotal;
+        var netBalance = gross - totalOut;
 
         var cashOnHand = CashTurnoverService.CalculateCollectorCashOnHand(activeRoom.Id, _session.Current.UserId, payments, expenses, turnovers, disbursements);
         CashOnHandText = CurrencyFormatter.FormatPhp(cashOnHand);
+
+        GrossCollectedText = CurrencyFormatter.FormatPhp(gross);
+        TodayReceiptSubtitle = $"{TodayReceiptCount} receipt(s) today";
+        TotalOutText = CurrencyFormatter.FormatPhp(totalOut);
+        OutBreakdownText = $"Exp {CurrencyFormatter.FormatPhp(expTotal)} · Out {CurrencyFormatter.FormatPhp(disbTotal)}";
+        NetBalanceText = CurrencyFormatter.FormatPhp(netBalance);
+        CashOnHandSubtitle = $"Cash on hand {CurrencyFormatter.FormatPhp(cashOnHand)}";
+        CloudProofsCount = activePayments.Count(p => !string.IsNullOrWhiteSpace(p.RemoteProofUrl))
+                         + activeExpenses.Count(e => !string.IsNullOrWhiteSpace(e.RemoteProofUrl));
+
+        var maxFlow = Math.Max(1m, Math.Max(gross, Math.Max(expTotal, disbTotal)));
+        CashInBarText = CurrencyFormatter.FormatPhp(gross);
+        ExpensesBarText = CurrencyFormatter.FormatPhp(expTotal);
+        DisbursementsBarText = CurrencyFormatter.FormatPhp(disbTotal);
+        CashInProgress = gross <= 0m ? 0d : (double)(gross / maxFlow);
+        ExpensesProgress = expTotal <= 0m ? 0d : (double)(expTotal / maxFlow);
+        DisbursementsProgress = disbTotal <= 0m ? 0d : (double)(disbTotal / maxFlow);
+
+        CategoryTotals.Clear();
+        var catGroups = activePayments
+            .GroupBy(p => !string.IsNullOrWhiteSpace(p.Purpose)
+                ? p.Purpose.Trim()
+                : (string.IsNullOrWhiteSpace(p.SectionName) ? "General Fee" : p.SectionName))
+            .Select(g => new { Name = g.Key, Total = g.Sum(x => x.Amount) })
+            .OrderByDescending(g => g.Total)
+            .Take(4)
+            .ToList();
+        var maxCat = catGroups.Count > 0 ? Math.Max(1m, catGroups[0].Total) : 1m;
+        foreach (var cat in catGroups)
+        {
+            CategoryTotals.Add(new HomeCategoryTile(
+                cat.Name,
+                CurrencyFormatter.FormatPhp(cat.Total),
+                cat.Total <= 0m ? 0d : (double)(cat.Total / maxCat)));
+        }
+        HasCategoryTotals = CategoryTotals.Count > 0;
 
         await _syncEngine.RefreshPendingCountAsync();
         UpdateSyncStatusChip();
@@ -341,6 +435,76 @@ public partial class HomeViewModel : BaseViewModel
 
     [RelayCommand]
     private async Task QuickCashCountAsync() => await Shell.Current.GoToAsync("CashCountPage");
+
+    [RelayCommand]
+    private async Task QuickReleaseCashAsync()
+    {
+        if (!CanWriteInActiveRoom)
+        {
+            await ShowAlertAsync("Read-Only", "You cannot release cash in an archived or read-only room.");
+            return;
+        }
+        if (Folders.Count == 0)
+        {
+            await Shell.Current.GoToAsync("//Ledger");
+            return;
+        }
+        await Shell.Current.GoToAsync($"AddDisbursementPage?sectionId={Uri.EscapeDataString(Folders[0].SectionId)}");
+    }
+
+    [RelayCommand]
+    private async Task QuickTrackerAsync() => await Shell.Current.GoToAsync("ChangeLogPage");
+
+    [RelayCommand]
+    private async Task QuickNewFolderAsync()
+    {
+        if (Shell.Current is null) return;
+        var roomId = _session.Current.ActiveRoomId;
+        if (string.IsNullOrWhiteSpace(roomId) || !CanWriteInActiveRoom)
+        {
+            await ShowAlertAsync("Read-Only", "You cannot create folders in this workspace.");
+            return;
+        }
+
+        var name = await Shell.Current.DisplayPromptAsync(
+            "New Collection Folder",
+            "Enter a folder name (e.g. BSCS 3A, Tuition, Event):",
+            "Next", "Cancel", "Folder name", maxLength: 50);
+        if (string.IsNullOrWhiteSpace(name)) return;
+
+        var feeText = await Shell.Current.DisplayPromptAsync(
+            "Target Fee (Optional)",
+            "Enter default fee per student in PHP (0 if variable):",
+            "Create", "Cancel", "0", keyboard: Keyboard.Numeric, initialValue: "0");
+        if (feeText is null) return;
+        decimal.TryParse(feeText, out var targetFee);
+
+        await RunBusyAsync("Creating folder...", async () =>
+        {
+            await _workspace.CreateSectionAsync(roomId, name.Trim(), string.Empty, Math.Max(0m, targetFee));
+            if (Connectivity.Current.NetworkAccess == NetworkAccess.Internet)
+            {
+                await _syncEngine.SynchronizeAsync(true);
+            }
+            await LoadAsync();
+        });
+    }
+
+    [RelayCommand]
+    private async Task SyncNowAsync()
+    {
+        if (Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
+        {
+            await ShowAlertAsync("Offline", "Connect to the internet to sync your folders and records.");
+            return;
+        }
+        await RunBusyAsync("Syncing workspace...", async () =>
+        {
+            _lastAutoSyncUtc = DateTime.UtcNow;
+            await _syncEngine.SynchronizeAsync(true);
+            await LoadAsync();
+        });
+    }
 }
 
 public partial class LedgerViewModel : BaseViewModel

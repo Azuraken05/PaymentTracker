@@ -23,7 +23,14 @@ public partial class HomePage : ContentPage
     {
         base.OnAppearing();
         StartClockTimer();
-        await _vm.LoadAsync();
+        try
+        {
+            await _vm.LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"HomePage OnAppearing error: {ex}");
+        }
     }
 
     protected override void OnDisappearing()
