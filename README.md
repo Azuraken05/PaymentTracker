@@ -1,6 +1,5 @@
 <div align="center">
 
-<img src="brand/icon-256.png" alt="QR Payment Tracker" width="128" height="128">
 
 # QR Payment Tracker
 
