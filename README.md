@@ -1,5 +1,7 @@
 <div align="center">
+  
 # QR Payment Tracker
+  
 **Student payment tracking · tamper-proof QR receipts · treasury reconciliation**
 
 A cross-platform treasury system for schools and student organizations: record money in and money
