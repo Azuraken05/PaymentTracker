@@ -1,7 +1,7 @@
 <div align="center">
-  
+
 # QR Payment Tracker
-  
+
 **Student payment tracking · tamper-proof QR receipts · treasury reconciliation**
 
 A cross-platform treasury system for schools and student organizations: record money in and money
@@ -26,8 +26,10 @@ console, and close the day with cash that always balances.
 - [Tech stack](#tech-stack)
 - [Project layout](#project-layout)
 - [Getting started](#getting-started)
+- [Configuration](#configuration)
 - [Roles & access](#roles--access)
 - [Admin consoles](#admin-consoles)
+- [Ledger Assistant (AI)](#ledger-assistant-ai)
 - [Security](#security)
 - [Monetization](#monetization)
 - [Theming & accessibility](#theming--accessibility)
@@ -57,8 +59,7 @@ and gives each school/organization its own **web admin console**.
 ## Features
 
 - **Secure accounts, offline-first** — mandatory email/password or Microsoft sign-in with email
-  verification; after the first online sign-in the app records offline and auto-syncs on reconnect
-  (connectivity change, resume, and every 60 s in foreground).
+  verification; after the first online sign-in the app records offline and auto-syncs on reconnect.
 - **Multi-item receipts** — one receipt can hold many line items across categories (e.g. Props
   pom-poms + sticker **and** a Division Shirt), priced from an org-defined catalog.
 - **Bulk / split receipts** — pay for several players in one entry and issue a **separate, uniquely
@@ -80,7 +81,9 @@ and gives each school/organization its own **web admin console**.
 - **Org configuration (Co-Admin)** — each school/org sets its own **identity format** (student-number
   label/prefix/length/pattern), **category & item catalog**, and **branding**.
 - **Web app + two-tier admin console** — the full app runs in the browser; a **Platform Admin**
-  (operator) console manages all orgs and a separate **Org Co-Admin** console manages one org.
+  console manages all orgs and a separate **Org Co-Admin** console manages one org.
+- **Ledger Assistant (AI)** — optional, online-only natural-language Q&A over an org's ledger,
+  subscription-gated (see below).
 - **Monetization & theming** — freemium feature gates, store billing, a Home-only AdMob banner, and
   7 WCAG-AA palettes with System/Light/Dark/AMOLED modes.
 
@@ -93,7 +96,8 @@ and gives each school/organization its own **web admin console**.
 | Local data | **SQLite** (`sqlite-net-pcl`), `PRAGMA user_version` migrations, sync outbox |
 | QR | `ZXing.Net.Maui` (scan + generate), `ZXing.Net` + SkiaSharp (decode from image) |
 | Backend | **ASP.NET Core** (.NET 10) REST API + **SignalR** hub |
-| Auth / media | **Firebase Authentication** (+ Microsoft/Entra), **Cloudinary** (server-signed uploads) |
+| Auth / media | Firebase Authentication (+ Microsoft/Entra), Cloudinary (server-signed uploads) |
+| AI (optional) | Groq (generation) + Gemini (embeddings), server-side only |
 | Export | MiniExcel (`.xlsx`) |
 | Tests | xUnit (Core + `WebApplicationFactory` integration) |
 
@@ -126,10 +130,8 @@ dotnet test PaymentTracker.sln -c Release
 ```powershell
 dotnet run --project src/PaymentTracker.Server/PaymentTracker.Server.csproj
 ```
-- **Admin console:** `http://localhost:5180/`. The dev seed admin is for local use only — **change
-  it before any deployment** (see [`SECURITY.md`](SECURITY.md)).
-- **MAUI Windows client:** Sign In → **Cloud Server** → `http://localhost:5180`.
-- **Android emulator:** use `http://10.0.2.2:5180`.
+The admin console is served by the Server project on its local URL. Create the first admin and all
+secrets through configuration — see [Configuration](#configuration) and [`SECURITY.md`](SECURITY.md).
 
 ### 3. Run the web app
 ```powershell
@@ -142,6 +144,28 @@ dotnet build src/PaymentTracker.App/PaymentTracker.App.csproj -f net10.0-windows
 dotnet build src/PaymentTracker.App/PaymentTracker.App.csproj -f net10.0-android -c Debug
 ```
 > iOS and Mac Catalyst compile from the same codebase but require a Mac to build.
+
+## Configuration
+
+All secrets are supplied at runtime, never committed. Use `dotnet user-secrets` in development and
+environment variables in production.
+
+| Setting | Purpose |
+|---|---|
+| Firebase credentials | Authentication |
+| Cloudinary credentials | Proof-image upload (server-signed) |
+| `Groq:ApiKey` | Ledger Assistant generation (optional) |
+| `Gemini:ApiKey` | Ledger Assistant embeddings (optional) |
+| Admin bootstrap | First admin account for the console |
+
+```powershell
+dotnet user-secrets init   --project src/PaymentTracker.Server/PaymentTracker.Server.csproj
+dotnet user-secrets set "Groq:ApiKey"   "<key>" --project src/PaymentTracker.Server/PaymentTracker.Server.csproj
+dotnet user-secrets set "Gemini:ApiKey" "<key>" --project src/PaymentTracker.Server/PaymentTracker.Server.csproj
+```
+
+Do not place keys, passwords, or service-account files in the repository. See [`SECURITY.md`](SECURITY.md)
+for the full list and the `.gitignore` to use.
 
 ## Roles & access
 
@@ -165,8 +189,23 @@ Two tiers, two distinct UIs, both gated on the server (not just by hiding nav):
   scoped to its own org only.
 
 Unauthorized or cross-org/cross-tier requests return HTTP **403**. Each console can edit and delete
-users within its scope; deletes are confirmed and audited. See
-[`AdminConsole_CoAdmin_Access_Prompt.md`](AdminConsole_CoAdmin_Access_Prompt.md).
+users within its scope; deletes are confirmed and audited.
+
+## Ledger Assistant (AI)
+
+An **optional, online-only** assistant that answers natural-language questions over an org's ledger
+("How much did Props collect this semester?", "Who still owes the division shirt?"). It opens from a
+chat button in the bottom-right corner.
+
+- **Grounded:** all money figures come from deterministic database queries — the model never computes
+  or invents amounts; answers cite the real records used.
+- **Isolated:** every query is filtered server-side by org, room, and role; one org can never see
+  another's data.
+- **Server-side only:** the model API key stays on the server; disabled when offline.
+- **Subscription-gated:** the free tier is limited (query cap, current room only); Pro/Org plans
+  raise the cap and add cross-room queries and scheduled insights.
+- **Providers:** Groq (generation) + Gemini (embeddings), swappable behind `ILlmProvider` /
+  `IEmbeddingProvider`.
 
 ## Security
 
@@ -179,8 +218,7 @@ users within its scope; deletes are confirmed and audited. See
 - **Media:** server-signed upload URLs; clients never hold storage secrets.
 
 **Before pushing to GitHub, read [`SECURITY.md`](SECURITY.md)** — it lists the secrets to keep out of
-the repo (Firebase service-account JSON, `google-services.json`/plist, Cloudinary secret, seed admin
-password, signing/billing keys), a ready `.gitignore`, and how to scan and rotate.
+the repo, a ready `.gitignore`, and how to scan and rotate.
 
 ## Monetization
 
@@ -190,6 +228,7 @@ password, signing/billing keys), a ready `.gitignore`, and how to scan and rotat
 | Members per room | Owner + 2 | Unlimited |
 | Excel export | 🔒 | ✅ |
 | Custom receipt prefix & footer | 🔒 | ✅ |
+| Ledger Assistant | Limited | Higher cap + cross-room |
 | Themes | 3 palettes | All 7 + custom accent |
 | Ads | Home banner | None |
 
@@ -226,16 +265,14 @@ dotnet test PaymentTracker.sln -c Release
 ```
 Covers: per-item duplicate guard, line-item totals, bulk split = N signed receipts, net with
 disbursements, HMAC + Android compatibility, PBKDF2 vectors, migration upgrade (zero loss),
-hash-chain verify + tamper detection, role/tier matrix, cross-tier/cross-org 403, room-create sync,
-and theme contrast (including dropdown option colors). See [`QA_Checklist.md`](QA_Checklist.md) for
-the manual test checklist and [`Requirements_Specification.md`](Requirements_Specification.md) for
-the full spec.
+hash-chain verify + tamper detection, role/tier matrix, cross-tier/cross-org 403, and room-create
+sync. See `QA_Checklist.md` for the manual test checklist.
 
 ## Roadmap
-- [x] Phase 1 — MAUI app, local SQLite, QR receipts, cash turnover, theming
-- [x] Phase 2 — ASP.NET Core server, SignalR sync, admin console, store-billing verification
+- [x] MAUI app, local SQLite, QR receipts, cash turnover, theming
+- [x] ASP.NET Core server, SignalR sync, admin console, store-billing verification
 - [x] Mandatory accounts, multi-item + bulk receipts, cash-out ledger, two-tier admin, web app,
-      Change History, org configuration
+      Change History, org configuration, Ledger Assistant
 - [ ] Push notifications for approvals and turnover disputes
 - [ ] PDF statement exports
 
