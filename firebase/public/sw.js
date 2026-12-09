@@ -1,4 +1,4 @@
-const CACHE_NAME = "pt-ledger-pwa-v15";
+const CACHE_NAME = "pt-ledger-pwa-v16";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -9,10 +9,10 @@ const APP_SHELL = [
   "/js/crypto.js?v=7",
   "/js/db.js?v=7",
   "/js/export.js?v=6",
-  "/js/app.js?v=11",
+  "/js/app.js?v=12",
   "/admin/index.html",
-  "/admin/styles.css?v=7",
-  "/admin/app.js?v=6"
+  "/admin/styles.css?v=8",
+  "/admin/app.js?v=7"
 ];
 
 self.addEventListener("install", (event) => {

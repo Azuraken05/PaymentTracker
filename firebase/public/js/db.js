@@ -30,7 +30,7 @@ export const fbAuth = getAuth(fbApp);
 const fbDb = getFirestore(fbApp);
 
 const DB_NAME = "payment_tracker_web_v1";
-const DB_VER = 2;
+const DB_VER = 3;
 const STORES = [
   "rooms", "sections", "payments", "expenses", "disbursements", "paymentBatches",
   "roster", "turnovers", "audits", "changeLogs", "orgSettings", "syncOutbox", "secrets"
@@ -38,20 +38,36 @@ const STORES = [
 
 let dbPromise = null;
 
+function openDbAtVersion(version) {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, version);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      for (const s of STORES) {
+        if (!db.objectStoreNames.contains(s)) {
+          db.createObjectStore(s, { keyPath: "Id" });
+        }
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 function openDb() {
   if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, DB_VER);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        for (const s of STORES) {
-          if (!db.objectStoreNames.contains(s)) {
-            db.createObjectStore(s, { keyPath: "Id" });
-          }
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+    dbPromise = (async () => {
+      let db = await openDbAtVersion(DB_VER);
+      const missingStore = STORES.some((s) => !db.objectStoreNames.contains(s));
+      if (missingStore) {
+        const nextVer = db.version + 1;
+        db.close();
+        db = await openDbAtVersion(nextVer);
+      }
+      return db;
+    })().catch((err) => {
+      dbPromise = null;
+      throw err;
     });
   }
   return dbPromise;

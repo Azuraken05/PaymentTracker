@@ -135,6 +135,9 @@ function applyTheme() {
   root.setProperty("--outline", t.outline);
   root.setProperty("--hero", t.hero);
   root.setProperty("--on-hero", "#f8fafc");
+  root.setProperty("--success", isDark ? "#4ade80" : "#15803d");
+  root.setProperty("--warning", isDark ? "#fbbf24" : "#b45309");
+  root.setProperty("--danger", isDark ? "#f87171" : "#b91c1c");
   localStorage.setItem("pt_web_theme", JSON.stringify(state.theme));
 }
 applyTheme();
@@ -716,7 +719,7 @@ function renderHome(main, room) {
       <div class="card qa-card" id="qa-scan"><span class="material-symbols-rounded" style="color:var(--primary);font-size:26px;">qr_code_scanner</span><span>Verify QR</span></div>
       <div class="card qa-card" id="qa-exp"><span class="material-symbols-rounded" style="color:var(--warning);font-size:26px;">trending_down</span><span>Add Expense</span></div>
       <div class="card qa-card" id="qa-cash"><span class="material-symbols-rounded" style="color:var(--success);font-size:26px;">savings</span><span>Cash Count</span></div>
-      <div class="card qa-card" id="qa-tracker"><span class="material-symbols-rounded" style="color:var(--primary);font-size:26px;">fact_check</span><span>CRUD Tracker</span></div>
+      <div class="card qa-card" id="qa-tracker"><span class="material-symbols-rounded" style="color:var(--primary);font-size:26px;">fact_check</span><span>Audit Log</span></div>
     </div>
 
     <div class="stats-strip">
@@ -752,7 +755,7 @@ function renderHome(main, room) {
     ${mainFolders.length === 0 ? `<div class="card muted">No collection folders yet. Click <strong>New Folder</strong> (e.g., BSIT 3A or Org Fee) to start issuing signed QR receipts.</div>` : `
       <div class="folders-grid">
         ${mainFolders.map((sec) => {
-          const subs = roomSecs.filter((x) => x.ParentSectionId === sec.Id).length;
+          const subs = roomSecs.filter((x) => x.ParentSectionId === sec.Id && !x.IsArchived).length;
           const recs = roomPays.filter((p) => p.SectionId === sec.Id).length;
           return `
             <div class="card folder-card" data-open-sec="${sec.Id}">
@@ -851,6 +854,7 @@ function renderFolderDetail(main, room, sectionId) {
   const sec = state.cash.sections.find((s) => s.Id === sectionId);
   if (!sec) { goNav("ledger"); return; }
 
+  const isReadOnly = !!(room.IsArchived || sec.IsArchived);
   const roomSecs = state.cash.sections.filter((s) => s.RoomId === room.Id);
   const roomPays = state.cash.payments.filter((p) => p.RoomId === room.Id);
   const roomExps = state.cash.expenses.filter((e) => e.RoomId === room.Id);
@@ -859,6 +863,8 @@ function renderFolderDetail(main, room, sectionId) {
 
   const parent = sec.ParentSectionId ? roomSecs.find((s) => s.Id === sec.ParentSectionId) : null;
   const subfolders = !sec.ParentSectionId ? roomSecs.filter((s) => s.ParentSectionId === sec.Id) : [];
+  const activeSubs = subfolders.filter((s) => !s.IsArchived);
+  const archivedSubs = subfolders.filter((s) => s.IsArchived);
 
   const secPays = roomPays.filter((p) => p.SectionId === sec.Id).sort((a, b) => Number(b.CreatedAt) - Number(a.CreatedAt));
   const secExps = roomExps.filter((e) => e.SectionId === sec.Id).sort((a, b) => Number(b.CreatedAt) - Number(a.CreatedAt));
@@ -908,13 +914,19 @@ function renderFolderDetail(main, room, sectionId) {
         </button>
         <div>
           <div class="muted small">${parent ? `Ledger &gt; ${esc(parent.Name)} &gt; ` : "Ledger &gt; "}${esc(sec.Name)}</div>
-          <h2 style="margin:0;">${esc(sec.Name)}</h2>
+          <h2 style="margin:0;">${esc(sec.Name)}${sec.IsArchived ? `<span class="pill warn" style="margin-left:8px;vertical-align:middle;">Archived (Read-Only)</span>` : ""}</h2>
         </div>
       </div>
       <div class="row-gap">
+        ${sec.ParentSectionId && !room.IsArchived ? (sec.IsArchived ? `
+          <button type="button" class="btn btn-primary" id="btn-restore-sub"><span class="material-symbols-rounded">unarchive</span><span>Restore</span></button>
+        ` : `
+          <button type="button" class="btn btn-secondary" id="btn-edit-sub"><span class="material-symbols-rounded">edit</span><span>Edit</span></button>
+          <button type="button" class="btn btn-danger" id="btn-archive-sub"><span class="material-symbols-rounded">archive</span><span>Archive</span></button>
+        `) : ""}
         <button type="button" class="btn btn-secondary" id="btn-period-close"><span class="material-symbols-rounded">rule</span><span>Period Close</span></button>
         <button type="button" class="btn btn-secondary" id="btn-export-xlsx"><span class="material-symbols-rounded">table_view</span><span>Export Excel</span></button>
-        ${!room.IsArchived ? `<button type="button" class="btn btn-accent" id="btn-folder-fab"><span class="material-symbols-rounded">add</span><span>${fabLabel}</span></button>` : ""}
+        ${!isReadOnly ? `<button type="button" class="btn btn-accent" id="btn-folder-fab"><span class="material-symbols-rounded">add</span><span>${fabLabel}</span></button>` : ""}
       </div>
     </div>
 
@@ -925,7 +937,7 @@ function renderFolderDetail(main, room, sectionId) {
           <div class="muted small">Single-level subfolder rule: subfolders cannot contain nested subfolders.</div>
         </div>
         <label class="row-gap" style="cursor:pointer;">
-          <input type="checkbox" id="chk-merge-parent" ${sec.MergeGrossToParent ? "checked" : ""} ${room.IsArchived ? "disabled" : ""} />
+          <input type="checkbox" id="chk-merge-parent" ${sec.MergeGrossToParent ? "checked" : ""} ${isReadOnly ? "disabled" : ""} />
           <span class="small" style="font-weight:600;">Merge</span>
         </label>
       </div>` : ""}
@@ -947,13 +959,20 @@ function renderFolderDetail(main, room, sectionId) {
 
     ${!sec.ParentSectionId ? `
       <div class="card" style="margin-bottom:16px;padding:14px 18px;">
-        <div class="row-between" style="margin-bottom:${subfolders.length ? "10px" : "0"};">
-          <strong>Subfolders (${subfolders.length})</strong>
+        <div class="row-between" style="margin-bottom:${activeSubs.length ? "10px" : "0"};">
+          <strong>Subfolders (${activeSubs.length})</strong>
           ${!room.IsArchived ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-add-sub">Add Subfolder</button>` : ""}
         </div>
         <div class="chips-row">
-          ${subfolders.map((sub) => `<button type="button" class="chip-btn" data-sub="${sub.Id}">${esc(sub.Name)}</button>`).join("")}
+          ${activeSubs.map((sub) => `<button type="button" class="chip-btn" data-sub="${sub.Id}">${esc(sub.Name)}</button>`).join("")}
         </div>
+        ${archivedSubs.length ? `
+          <details style="margin-top:10px;">
+            <summary class="small muted" style="cursor:pointer;">Archived Subfolders (${archivedSubs.length})</summary>
+            <div class="chips-row" style="margin-top:8px;">
+              ${archivedSubs.map((sub) => `<button type="button" class="chip-btn" data-sub="${sub.Id}" style="opacity:0.75;">${esc(sub.Name)} (Archived)</button>`).join("")}
+            </div>
+          </details>` : ""}
       </div>` : ""}
 
     <div class="row-between" style="margin-bottom:14px;">
@@ -976,7 +995,7 @@ function renderFolderDetail(main, room, sectionId) {
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Student</th><th>Receipt No.</th><th>Items / Purpose</th><th>Amount</th><th>Mode</th><th>Status</th><th>Date</th></tr></thead>
+            <thead><tr><th>Student</th><th>Receipt No.</th><th>Items / Purpose</th><th>Amount</th><th>Mode</th><th>Status</th><th>Date</th><th>QR</th></tr></thead>
             <tbody>
               ${filteredPays.map((p) => {
                 const stText = p.Status === 2 ? "Voided" : p.Status === 1 ? "Partial" : "Paid";
@@ -990,8 +1009,9 @@ function renderFolderDetail(main, room, sectionId) {
                   <td>${esc(p.PaymentMode)}</td>
                   <td><span class="pill ${cls}">${stText}</span></td>
                   <td class="mono small">${esc(ticksToDateStr(p.CreatedAt))}</td>
+                  <td><button type="button" class="btn btn-secondary btn-sm" data-open-qr="${p.Id}"><span class="material-symbols-rounded" style="font-size:16px;">qr_code_2</span><span>QR</span></button></td>
                 </tr>`;
-              }).join("") || `<tr><td colspan="7" class="muted">No receipts found in this folder.</td></tr>`}
+              }).join("") || `<tr><td colspan="8" class="muted">No receipts found in this folder.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -1010,7 +1030,7 @@ function renderFolderDetail(main, room, sectionId) {
                   <td class="mono"><strong>${formatPhp(e.Amount)}</strong></td>
                   <td>${e.PaidFromCash ? "Cash on Hand" : "Online / Non-cash"}</td>
                   <td><span class="pill ${e.Status === 1 ? "bad" : "ok"}">${e.Status === 1 ? "Voided" : "Active"}</span></td>
-                  <td>${e.Status !== 1 && !room.IsArchived ? `<button type="button" class="btn btn-danger btn-sm" data-void-exp="${e.Id}">Void</button>` : "—"}</td>
+                  <td>${e.Status !== 1 && !isReadOnly ? `<button type="button" class="btn btn-danger btn-sm" data-void-exp="${e.Id}">Void</button>` : "—"}</td>
                 </tr>`).join("") || `<tr><td colspan="6" class="muted">No expenses recorded.</td></tr>`}
             </tbody>
           </table>
@@ -1031,7 +1051,7 @@ function renderFolderDetail(main, room, sectionId) {
                   <td class="mono"><strong>${formatPhp(d.Amount)}</strong></td>
                   <td>${esc(d.PaymentMode || "Cash")}</td>
                   <td><span class="pill ${d.Status === 1 ? "bad" : "ok"}">${d.Status === 1 ? "Voided" : "Released"}</span></td>
-                  <td>${d.Status !== 1 && !room.IsArchived ? `<button type="button" class="btn btn-danger btn-sm" data-void-disb="${d.Id}">Void</button>` : "—"}</td>
+                  <td>${d.Status !== 1 && !isReadOnly ? `<button type="button" class="btn btn-danger btn-sm" data-void-disb="${d.Id}">Void</button>` : "—"}</td>
                 </tr>`).join("") || `<tr><td colspan="7" class="muted">No cash disbursements / refunds recorded yet.</td></tr>`}
             </tbody>
           </table>
@@ -1043,7 +1063,7 @@ function renderFolderDetail(main, room, sectionId) {
         <div class="row-gap">
           <button type="button" class="chip-btn ${state.unpaidOnly ? "active" : ""}" id="btn-toggle-unpaid">Who Still Owes</button>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-unpaid">Copy Unpaid List</button>
-          ${!room.IsArchived ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-roster">Bulk Roster CSV Import</button>` : ""}
+          ${!isReadOnly ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-roster">Bulk Roster CSV Import</button>` : ""}
         </div>
         <div class="card">
           <div class="table-wrap">
@@ -1056,7 +1076,7 @@ function renderFolderDetail(main, room, sectionId) {
                     <td class="mono">${esc(st.StudentNumber || "—")}</td>
                     <td class="mono small">${formatPhp(paidSum)}${targetFee > 0 && balance > 0 ? ` <span class="muted">(Bal ${formatPhp(balance)})</span>` : ""}</td>
                     <td><span class="pill ${status === "Paid" ? "ok" : status === "Partial" ? "warn" : "bad"}">${status}</span></td>
-                    <td>${!room.IsArchived ? `<button type="button" class="btn btn-primary btn-sm" data-pay-student="${st.Id}">Record Payment</button>` : "—"}</td>
+                    <td>${!isReadOnly ? `<button type="button" class="btn btn-primary btn-sm" data-pay-student="${st.Id}">Record Payment</button>` : "—"}</td>
                   </tr>`).join("") || `<tr><td colspan="5" class="muted">${state.unpaidOnly ? "Everyone on the roster has paid!" : "No students added to roster yet."}</td></tr>`}
               </tbody>
             </table>
@@ -1068,6 +1088,18 @@ function renderFolderDetail(main, room, sectionId) {
   document.getElementById("btn-back-folder")?.addEventListener("click", () => {
     if (parent) goNav("ledger", parent.Id);
     else goNav("ledger", null);
+  });
+  document.getElementById("btn-edit-sub")?.addEventListener("click", () => openEditFolderModal(room, sec));
+  document.getElementById("btn-archive-sub")?.addEventListener("click", () => openArchiveSubfolderModal(room, sec, parent));
+  document.getElementById("btn-restore-sub")?.addEventListener("click", async () => {
+    sec.IsArchived = false;
+    sec.ArchivedReason = null;
+    sec.UpdatedAt = nowTicksPair().num;
+    await saveWorkspaceItem("sections", sec);
+    await addAudit(room.Id, sec.Id, sec.Name, null, "FOLDER_RESTORED", `Restored subfolder "${sec.Name}".`);
+    await appendChangeLog({ entityType: "Folder", entityId: sec.Id, operation: "Update", beforeObj: { IsArchived: true }, afterObj: { IsArchived: false }, changedFields: ["IsArchived"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
+    await reloadData();
+    renderFolderDetail(main, room, sectionId);
   });
   document.getElementById("btn-add-sub")?.addEventListener("click", () => openFolderModal(room.Id, sec.Id));
   document.getElementById("btn-period-close")?.addEventListener("click", () => openReconciliationModal(room, sec, fin));
@@ -1106,6 +1138,13 @@ function renderFolderDetail(main, room, sectionId) {
   main.querySelectorAll("[data-pay-id]").forEach((row) => {
     row.addEventListener("click", () => {
       const p = secPays.find((x) => x.Id === row.getAttribute("data-pay-id"));
+      if (p) openReceiptModal(room, sec, p);
+    });
+  });
+  main.querySelectorAll("[data-open-qr]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const p = secPays.find((x) => x.Id === btn.getAttribute("data-open-qr"));
       if (p) openReceiptModal(room, sec, p);
     });
   });
@@ -1191,6 +1230,7 @@ function openFolderModal(roomId, parentSectionId) {
       UpdatedAt: ticks.num,
       SyncState: 0,
       IsDeleted: false,
+      IsArchived: false,
       RoomId: roomId,
       ParentSectionId: parentSectionId,
       Name: document.getElementById("mf-name").value.trim(),
@@ -1205,6 +1245,66 @@ function openFolderModal(roomId, parentSectionId) {
     await reloadData();
     closeModal();
     goNav("ledger", sec.Id);
+  });
+}
+
+function openEditFolderModal(room, sec) {
+  showModal(`
+    <h3 style="margin-top:0;">Edit ${sec.ParentSectionId ? "Subfolder" : "Folder"}</h3>
+    <form id="mdl-edit-folder-form" class="stack">
+      <div class="field"><label class="field-label">Folder Name</label><div class="input-box"><input type="text" id="mef-name" value="${esc(sec.Name || "")}" required /></div></div>
+      <div class="field"><label class="field-label">Description</label><div class="input-box"><input type="text" id="mef-desc" value="${esc(sec.Description || "")}" placeholder="Optional description" /></div></div>
+      <div class="field"><label class="field-label">Target Fee per Student (PHP, 0 = flexible)</label><div class="input-box"><input type="number" id="mef-fee" step="0.01" min="0" value="${Number(sec.TargetFeeAmount || 0)}" /></div></div>
+      <div class="row-gap" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary" id="mef-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Changes</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("mef-cancel").addEventListener("click", closeModal);
+  document.getElementById("mdl-edit-folder-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const before = { Name: sec.Name, Description: sec.Description || "", TargetFeeAmount: Number(sec.TargetFeeAmount || 0) };
+    const nextName = document.getElementById("mef-name").value.trim();
+    if (!nextName) return;
+    sec.Name = nextName;
+    sec.Description = document.getElementById("mef-desc").value.trim();
+    sec.TargetFeeAmount = Number(document.getElementById("mef-fee").value || 0);
+    sec.UpdatedAt = nowTicksPair().num;
+    await saveWorkspaceItem("sections", sec);
+    await addAudit(room.Id, sec.Id, sec.Name, null, "FOLDER_UPDATED", `Updated ${sec.ParentSectionId ? "subfolder" : "folder"} "${sec.Name}".`);
+    await appendChangeLog({ entityType: "Folder", entityId: sec.Id, operation: "Update", beforeObj: before, afterObj: { Name: sec.Name, Description: sec.Description, TargetFeeAmount: sec.TargetFeeAmount }, changedFields: ["Name", "Description", "TargetFeeAmount"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
+    await reloadData();
+    closeModal();
+    renderFolderDetail(document.getElementById("main-content"), room, sec.Id);
+  });
+}
+
+function openArchiveSubfolderModal(room, sec, parent) {
+  showModal(`
+    <h3 style="margin-top:0;">Archive Subfolder "${esc(sec.Name)}"?</h3>
+    <p class="muted small" style="margin-top:0;">Archiving hides this subfolder under <strong>Archived Subfolders</strong> and makes it read-only. All existing QR receipts, financial totals, and audit logs remain verifiable and intact (you can restore it anytime).</p>
+    <form id="mdl-arch-sub-form" class="stack">
+      <div class="field"><label class="field-label">Reason (Optional)</label><div class="input-box"><input type="text" id="mas-reason" placeholder="e.g., Collection ended or created by mistake" /></div></div>
+      <div class="row-gap" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary" id="mas-cancel">Cancel</button>
+        <button type="submit" class="btn btn-danger">Archive Subfolder</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("mas-cancel").addEventListener("click", closeModal);
+  document.getElementById("mdl-arch-sub-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const reason = document.getElementById("mas-reason").value.trim();
+    sec.IsArchived = true;
+    sec.ArchivedReason = reason || null;
+    sec.UpdatedAt = nowTicksPair().num;
+    await saveWorkspaceItem("sections", sec);
+    await addAudit(room.Id, sec.Id, sec.Name, null, "FOLDER_ARCHIVED", `Archived subfolder "${sec.Name}"${reason ? `: ${reason}` : ""}.`);
+    await appendChangeLog({ entityType: "Folder", entityId: sec.Id, operation: "Update", beforeObj: { IsArchived: false }, afterObj: { IsArchived: true, ArchivedReason: sec.ArchivedReason }, changedFields: ["IsArchived", "ArchivedReason"], actorName: actorMeta().name, actorRole: "Owner", roomId: room.Id });
+    await reloadData();
+    closeModal();
+    goNav("ledger", parent ? parent.Id : null);
   });
 }
 
@@ -1434,6 +1534,7 @@ function openPaymentModal(room, sec, prefillStudent = null) {
     const showPayErr = (msg) => {
       errEl.textContent = msg;
       errEl.classList.remove("hidden");
+      errEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
     };
 
     const workingItems = items.length ? [...items] : [buildItemFromPicker()].filter(Boolean);
@@ -1483,7 +1584,6 @@ function openPaymentModal(room, sec, prefillStudent = null) {
       const batchId = isBulk ? crypto.randomUUID() : null;
       const batchNo = isBulk ? generateBatchReceiptNo(room.ReceiptPrefix) : null;
       const issuedPayments = [];
-
       for (const vp of validatedPayers) {
         const dup = findDuplicatePayment(secPays, sec.Id, vp.snNorm, vp.fn, vp.ln, itemDupKey, 0);
         let overrideReason = null;
@@ -1569,6 +1669,7 @@ function openPaymentModal(room, sec, prefillStudent = null) {
       }
       renderFolderDetail(document.getElementById("main-content"), room, sec.Id);
     } catch (err) {
+      console.error("Issue QR Receipt failed:", err);
       showPayErr(err?.message || "Failed to issue QR receipt. Please try again.");
     } finally {
       if (submitBtn) {
@@ -1618,7 +1719,7 @@ function openReceiptModal(room, sec, p) {
       <div class="row-gap" style="margin-top:16px;justify-content:space-between;">
         <button type="button" class="btn btn-primary" id="rcp-dl-png"><span class="material-symbols-rounded">download</span><span>Save PNG</span></button>
         <button type="button" class="btn btn-secondary" id="rcp-history"><span class="material-symbols-rounded">history</span><span>History</span></button>
-        ${p.Status !== 2 && !room.IsArchived ? `<button type="button" class="btn btn-danger" id="rcp-void"><span class="material-symbols-rounded">block</span><span>Void</span></button>` : `<button type="button" class="btn btn-secondary" id="rcp-close">Close</button>`}
+        ${p.Status !== 2 && !room.IsArchived && !sec?.IsArchived ? `<button type="button" class="btn btn-danger" id="rcp-void"><span class="material-symbols-rounded">block</span><span>Void</span></button>` : `<button type="button" class="btn btn-secondary" id="rcp-close">Close</button>`}
       </div>
     </div>
   `);
@@ -2189,8 +2290,8 @@ function renderTracker(main, room) {
   main.innerHTML = `
     <div class="topbar">
       <div>
-        <h2 style="margin:0;">CRUD Audit Tracker</h2>
-        <div class="muted small">Hash-chained Create / Update / Delete / Sensitive-Read trail with Before -> After diffs</div>
+        <h2 style="margin:0;">Audit Log</h2>
+        <div class="muted small">Tamper-evident record of every create, edit, delete, and sensitive view</div>
       </div>
       <div class="row-gap">
         <button type="button" class="btn btn-primary btn-sm" id="btn-verify-chain"><span class="material-symbols-rounded">verified_user</span><span>Verify Hash Chain</span></button>
@@ -2243,7 +2344,7 @@ function renderTracker(main, room) {
               </div>` : ""}
             <div class="mono muted" style="font-size:10px;margin-top:6px;word-break:break-all;">SHA-256: ${esc(c.RowHash)}</div>
           </div>`;
-      }).join("") || `<div class="card muted">No CRUD events match your filters yet.</div>`}
+      }).join("") || `<div class="card muted">No audit log events match your filters yet.</div>`}
     </div>
   `;
 
