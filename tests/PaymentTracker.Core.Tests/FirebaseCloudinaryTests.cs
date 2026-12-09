@@ -6,6 +6,7 @@ using PaymentTracker.Core.Models;
 using PaymentTracker.Core.Services;
 using PaymentTracker.Data.Cloud;
 using PaymentTracker.Data.Database;
+using PaymentTracker.Data.Sync;
 using Xunit;
 
 namespace PaymentTracker.Core.Tests;
@@ -64,7 +65,11 @@ public sealed class FirebaseCloudinaryTests
         }
 
         public Task UpdateDisplayNameAsync(string newName) => Task.CompletedTask;
-        public Task SetActiveRoomIdAsync(string? roomId) => Task.CompletedTask;
+        public Task SetActiveRoomIdAsync(string? roomId)
+        {
+            Current = Current with { ActiveRoomId = roomId };
+            return Task.CompletedTask;
+        }
         public void SetConnectivity(ConnectivityState connectivity) => Current = Current with { Connectivity = connectivity };
         public void SetActiveOrg(string? orgId, OrgRole? role) => Current = Current with { ActiveOrgId = orgId, OrgRole = role };
         public Task<string?> GetAccessTokenAsync() => Task.FromResult(_access);
@@ -158,7 +163,9 @@ public sealed class FirebaseCloudinaryTests
         }
         finally
         {
-            if (File.Exists(dbPath)) File.Delete(dbPath);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
         }
     }
 
@@ -187,7 +194,9 @@ public sealed class FirebaseCloudinaryTests
         }
         finally
         {
-            if (File.Exists(dbPath)) File.Delete(dbPath);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
         }
     }
 
@@ -216,7 +225,109 @@ public sealed class FirebaseCloudinaryTests
         }
         finally
         {
-            if (File.Exists(dbPath)) File.Delete(dbPath);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    private sealed class MemorySecretStore : ISecretStore
+    {
+        private readonly Dictionary<string, string> _items = new(StringComparer.Ordinal);
+        public Task SetAsync(string key, string value) { _items[key] = value; return Task.CompletedTask; }
+        public Task<string?> GetAsync(string key) => Task.FromResult(_items.TryGetValue(key, out var v) ? v : null);
+        public Task RemoveAsync(string key) { _items.Remove(key); return Task.CompletedTask; }
+    }
+
+    private sealed class MemoryCursorStore : ISyncCursorStore
+    {
+        private readonly Dictionary<string, string> _cursors = new(StringComparer.Ordinal);
+        public string? GetCursor(string roomId) => _cursors.TryGetValue(roomId, out var c) ? c : null;
+        public void SetCursor(string roomId, string cursor) => _cursors[roomId] = cursor;
+    }
+
+    private sealed class StubSyncCloudApi : ICloudApi
+    {
+        public bool IsSimulated => false;
+        public List<(Room Room, RoomMember Membership, string SigningSecret)> RemoteRooms { get; } = [];
+        public List<Room> CreatedRooms { get; } = [];
+
+        public Task<AuthResult> RegisterAsync(string fullName, string email, string password, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<AuthResult> LoginAsync(string email, string password, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<AuthResult> RefreshTokenAsync(string refreshToken, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> VerifyEmailAsync(string email, string code, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> ResendVerificationEmailAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> ForgotPasswordAsync(string email, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> UpdateProfileAsync(string fullName, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> ChangePasswordAsync(string currentPassword, string newPassword, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAccountAsync(string password, CancellationToken ct = default) => throw new NotImplementedException();
+
+        public Task<IReadOnlyList<(Room Room, RoomMember Membership, string SigningSecret)>> GetRoomsAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<(Room, RoomMember, string)>>(RemoteRooms);
+
+        public Task<CloudRoomJoinResult> CreateRoomAsync(Room room, string signingSecret, CancellationToken ct = default)
+        {
+            CreatedRooms.Add(room);
+            return Task.FromResult(new CloudRoomJoinResult(true, room, null, signingSecret));
+        }
+
+        public Task<bool> UpdateRoomAsync(Room room, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<bool> DeleteRoomAsync(string roomId, string password, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<CloudRoomJoinResult> JoinRoomAsync(string roomKey, string password, string deviceInfo, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> RotateRoomCredentialsAsync(string roomId, string? newKey, string? newPasswordHash, string? newSalt, string? newSigningSecret, long? keyExpiresAt, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<IReadOnlyList<RoomMember>> GetMembersAsync(string roomId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<RoomMember>>([]);
+        public Task<bool> UpdateMemberAsync(string roomId, string userId, RoomRole role, MemberStatus status, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<bool> RemoveMemberAsync(string roomId, string userId, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<SyncPushResult> PushOutboxAsync(string roomId, IReadOnlyList<SyncOutboxItem> items, CancellationToken ct = default) =>
+            Task.FromResult(new SyncPushResult(items.Count, 0, "1", []));
+        public Task<SyncPullResult> PullChangesAsync(string roomId, string? sinceCursor, CancellationToken ct = default) =>
+            Task.FromResult(new SyncPullResult("1", [], [], [], [], [], [], [], [], []));
+        public Task<MediaUploadUrlResult> RequestUploadUrlAsync(string roomId, string fileName, string contentType, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> UploadMediaAsync(string uploadUrl, Stream content, string contentType, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<string?> UploadProofAsync(string roomId, string fileName, Stream content, string contentType, CancellationToken ct = default) => Task.FromResult<string?>(null);
+        public Task<BillingVerifyResult> VerifyPurchaseAsync(BillingVerifyRequest request, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<Entitlement>> GetEntitlementsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<Entitlement>>([]);
+    }
+
+    [Fact]
+    public async Task SyncEngine_DeletesTombstonedRemoteRoomAndSkipsEmptyPersonalLedgerDuplicate()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"pt_sync_tombstone_{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SqliteWorkspaceStore(dbPath);
+            var session = new MemorySession();
+            await session.SetCloudSessionAsync(new AuthResult(true, "uid-1", "Officer", "o@example.com", true, "tok", "ref", null));
+
+            var cloudApi = new StubSyncCloudApi();
+            var secrets = new MemorySecretStore();
+            var cursors = new MemoryCursorStore();
+
+            var activeRemote = new Room { Id = "room-remote", Name = "Hakdog", RoomKey = "KEY-509C71", OwnerUserId = "uid-1" };
+            var deletedRemote = new Room { Id = "room-deleted", Name = "Personal Ledger", RoomKey = "KEY-8875E1", OwnerUserId = "uid-1", IsDeleted = true };
+            var localDuplicate = new Room { Id = "room-dup", Name = "Personal Ledger", RoomKey = "KEY-DUP123", OwnerUserId = "uid-1" };
+
+            await store.UpsertRoomAsync(new Room { Id = "room-deleted", Name = "Personal Ledger", RoomKey = "KEY-8875E1", OwnerUserId = "uid-1", IsDeleted = false });
+            await store.UpsertRoomAsync(localDuplicate);
+            await session.SetActiveRoomIdAsync(localDuplicate.Id);
+
+            cloudApi.RemoteRooms.Add((activeRemote, new RoomMember { RoomId = activeRemote.Id, UserId = "uid-1" }, "sec-1"));
+            cloudApi.RemoteRooms.Add((deletedRemote, new RoomMember { RoomId = deletedRemote.Id, UserId = "uid-1" }, "sec-2"));
+
+            var engine = new SyncEngine(store, cloudApi, session, secrets, cursors);
+            await engine.SynchronizeAsync(true);
+
+            var remainingRooms = await store.GetRoomsAsync();
+            Assert.Single(remainingRooms);
+            Assert.Equal("room-remote", remainingRooms[0].Id);
+            Assert.Empty(cloudApi.CreatedRooms);
+            Assert.Equal("room-remote", session.Current.ActiveRoomId);
+        }
+        finally
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
         }
     }
 }

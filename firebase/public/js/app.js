@@ -43,7 +43,7 @@ import {
   syncWorkspaceAll,
   uploadProofToCloudinary,
   verifyChangeLogChain
-} from "./db.js?v=7";
+} from "./db.js?v=8";
 import {
   buildPortableBackupJson,
   downloadTextFile,
@@ -2692,11 +2692,16 @@ async function openRoomSwitcherModal() {
     <div class="stack">
       ${state.cash.rooms.map((r) => `
         <div class="card choice-card" data-pick-room="${r.Id}" style="padding:14px;">
-          <div style="flex:1;">
+          <div style="flex:1;min-width:0;">
             <strong>${esc(r.Name)}</strong>
             <div class="muted small mono">${esc(r.RoomKey)} ${r.IsArchived ? "· Archived" : ""}</div>
           </div>
-          ${r.Id === state.activeRoomId ? `<span class="pill ok">Active</span>` : ""}
+          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+            ${r.Id === state.activeRoomId ? `<span class="pill ok">Active</span>` : ""}
+            <button type="button" class="btn btn-ghost btn-sm" data-delete-room="${r.Id}" title="Delete Room" aria-label="Delete ${esc(r.Name)}" style="color:var(--danger);padding:4px 8px;">
+              <span class="material-symbols-rounded" style="font-size:19px;">delete</span>
+            </button>
+          </div>
         </div>`).join("")}
       <form id="mdl-new-room" class="row-gap" style="margin-top:8px;">
         <div class="input-box" style="flex:1;"><input type="text" id="mnr-name" placeholder="New Room Name (e.g., CCS Council)" required /></div>
@@ -2710,6 +2715,43 @@ async function openRoomSwitcherModal() {
       localStorage.setItem("pt_web_room_id", state.activeRoomId);
       closeModal();
       goNav("home");
+    });
+  });
+  document.querySelectorAll("[data-delete-room]").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const id = btn.getAttribute("data-delete-room");
+      const room = state.cash.rooms.find((r) => r.Id === id);
+      if (!room) return;
+      const folderCount = state.cash.sections.filter((s) => s.RoomId === id).length;
+      const receiptCount = state.cash.payments.filter((p) => p.RoomId === id).length;
+      const msg = folderCount > 0 || receiptCount > 0
+        ? `Delete "${room.Name}" (${room.RoomKey})? It contains ${folderCount} folder(s) and ${receiptCount} receipt(s). This removes it across your synced devices.`
+        : `Delete empty room "${room.Name}" (${room.RoomKey})? This removes it across your synced devices.`;
+      if (!confirm(msg)) return;
+
+      room.IsDeleted = true;
+      room.UpdatedAt = nowTicksPair().num;
+      await saveWorkspaceItem("rooms", room);
+      await reloadData();
+
+      if (state.activeRoomId === id || !state.cash.rooms.some((r) => r.Id === state.activeRoomId)) {
+        state.activeRoomId = state.cash.rooms[0]?.Id || null;
+        if (state.activeRoomId) {
+          localStorage.setItem("pt_web_room_id", state.activeRoomId);
+        } else {
+          localStorage.removeItem("pt_web_room_id");
+        }
+      }
+
+      if (state.cash.rooms.length === 0) {
+        closeModal();
+        await ensureDefaultWorkspace("Personal Ledger");
+        goNav("home");
+      } else {
+        renderView();
+        openRoomSwitcherModal();
+      }
     });
   });
   document.getElementById("mdl-new-room")?.addEventListener("submit", async (e) => {

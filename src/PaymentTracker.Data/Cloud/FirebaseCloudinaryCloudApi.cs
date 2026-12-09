@@ -344,7 +344,7 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
                     System.Diagnostics.Debug.WriteLine($"Room deserialize skipped: {ex.Message}");
                     continue;
                 }
-                if (room is null || room.IsDeleted) continue;
+                if (room is null) continue;
 
                 var secret = ReadStringField(fields, "signingSecret") ?? string.Empty;
                 var member = new RoomMember
@@ -416,7 +416,27 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
     {
         var room = await _store.GetRoomAsync(roomId);
         if (room is null) return false;
-        return RoomSecurityService.VerifyPassword(password, room.PasswordHash, room.PasswordSalt);
+        if (!string.IsNullOrEmpty(room.PasswordHash) &&
+            !string.IsNullOrEmpty(password) &&
+            !RoomSecurityService.VerifyPassword(password, room.PasswordHash, room.PasswordSalt))
+        {
+            return false;
+        }
+        if (!string.IsNullOrEmpty(room.PasswordHash) && string.IsNullOrEmpty(password))
+        {
+            return false;
+        }
+
+        room.IsDeleted = true;
+        room.UpdatedAt = DateTime.UtcNow.Ticks;
+        room.SyncState = SyncState.Synced;
+
+        var token = await EnsureIdTokenAsync(ct);
+        if (!string.IsNullOrWhiteSpace(token) && !string.IsNullOrWhiteSpace(_session.Current.UserId))
+        {
+            await UpsertWorkspaceDocAsync(_session.Current.UserId, "Room", room.Id, room.Id, room.UpdatedAt, JsonSerializer.Serialize(room), null, token, ct);
+        }
+        return true;
     }
 
     public Task<CloudRoomJoinResult> JoinRoomAsync(string roomKey, string password, string deviceInfo, CancellationToken ct = default) =>

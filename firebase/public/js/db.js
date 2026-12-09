@@ -560,7 +560,9 @@ export async function pullAllWorkspaceItems() {
     const localTs = Number(local?.UpdatedAt || local?.CreatedAt || 0);
     let shouldApply = !local;
     if (!shouldApply) {
-      if (entityType === "Payment" || entityType === "Expense" || entityType === "Disbursement") {
+      if (entityType === "Room") {
+        shouldApply = (Boolean(remote.IsDeleted) && !local.IsDeleted) || remoteTs >= localTs;
+      } else if (entityType === "Payment" || entityType === "Expense" || entityType === "Disbursement") {
         const remoteVoid = Number(remote.Status) === 1;
         const localVoid = Number(local.Status) === 1;
         shouldApply = (remoteVoid && !localVoid) || (!localVoid && remoteTs >= localTs);
@@ -592,12 +594,36 @@ export async function syncWorkspaceAll() {
   const { pulled, updated, remoteKeys } = await pullAllWorkspaceItems();
   let pushed = 0;
 
+  const hasRemoteRoom = [...remoteKeys].some((k) => k.startsWith("Room_"));
+  let localSectionsCache = null;
+  let localPaymentsCache = null;
+  let localExpensesCache = null;
+  let localDisbursementsCache = null;
+
   for (const [entityType, store] of Object.entries(WORKSPACE_STORE_MAP)) {
     const localRows = await idbGetAll(store).catch(() => []);
     for (const row of localRows) {
       if (!row || !row.Id) continue;
       const key = `${entityType}_${row.Id}`;
       if (!remoteKeys.has(key)) {
+        if (row.IsDeleted) continue;
+        if (entityType === "Room" && hasRemoteRoom && String(row.Name || "").trim().toLowerCase() === "personal ledger") {
+          localSectionsCache ??= await idbGetAll("sections").catch(() => []);
+          localPaymentsCache ??= await idbGetAll("payments").catch(() => []);
+          localExpensesCache ??= await idbGetAll("expenses").catch(() => []);
+          localDisbursementsCache ??= await idbGetAll("disbursements").catch(() => []);
+          const hasData =
+            localSectionsCache.some((s) => s.RoomId === row.Id && !s.IsDeleted) ||
+            localPaymentsCache.some((p) => p.RoomId === row.Id && !p.IsDeleted) ||
+            localExpensesCache.some((e) => e.RoomId === row.Id && !e.IsDeleted) ||
+            localDisbursementsCache.some((d) => d.RoomId === row.Id && !d.IsDeleted);
+          if (!hasData) {
+            row.IsDeleted = true;
+            row.UpdatedAt = Date.now() * 10000 + 621355968000000000;
+            await idbPut("rooms", row);
+            continue;
+          }
+        }
         const secret = entityType === "Room" ? await getSecret(row.Id) : null;
         if (await pushWorkspaceItem(entityType, row, secret)) {
           pushed++;

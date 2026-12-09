@@ -176,6 +176,8 @@ public partial class RoomSwitcherViewModel : BaseViewModel
     private readonly ISessionService _session;
     private readonly IFeatureGate _featureGate;
     private readonly SyncEngine _syncEngine;
+    private readonly ICloudApi _cloudApi;
+    private readonly ISecretStore _secretStore;
 
     [ObservableProperty] private bool _isArchivedExpanded;
     [ObservableProperty] private string _archivedHeaderText = "Archived Rooms (0)";
@@ -191,12 +193,16 @@ public partial class RoomSwitcherViewModel : BaseViewModel
         ILocalWorkspaceStore store,
         ISessionService session,
         IFeatureGate featureGate,
-        SyncEngine syncEngine)
+        SyncEngine syncEngine,
+        ICloudApi cloudApi,
+        ISecretStore secretStore)
     {
         _store = store;
         _session = session;
         _featureGate = featureGate;
         _syncEngine = syncEngine;
+        _cloudApi = cloudApi;
+        _secretStore = secretStore;
     }
 
     public async Task LoadAsync()
@@ -214,6 +220,11 @@ public partial class RoomSwitcherViewModel : BaseViewModel
                 // Offline-first fallback to cached local rooms
             }
         }
+        await PopulateRoomsAsync();
+    }
+
+    private async Task PopulateRoomsAsync()
+    {
         var rooms = await _store.GetRoomsAsync();
         var activeId = _session.Current.ActiveRoomId;
         ActiveRooms.Clear();
@@ -248,6 +259,53 @@ public partial class RoomSwitcherViewModel : BaseViewModel
     {
         await _session.SetActiveRoomIdAsync(item.Room.Id);
         await Shell.Current.GoToAsync("..");
+    }
+
+    [RelayCommand]
+    private async Task DeleteRoomAsync(RoomSwitchItem? item)
+    {
+        if (item is null) return;
+
+        var room = item.Room;
+        var folderCount = (await _store.GetSectionsAsync(room.Id)).Count(s => !s.IsDeleted);
+        var receiptCount = (await _store.GetPaymentsByRoomAsync(room.Id)).Count(p => !p.IsDeleted);
+        var prompt = folderCount > 0 || receiptCount > 0
+            ? $"Delete \"{room.Name}\" ({room.RoomKey})? It contains {folderCount} folder(s) and {receiptCount} receipt(s). This removes the room across your synced devices."
+            : $"Delete empty room \"{room.Name}\" ({room.RoomKey})? This removes it across your synced devices.";
+
+        if (!await ShowConfirmAsync("Delete Room", prompt, "Delete", "Cancel"))
+        {
+            return;
+        }
+
+        room.IsDeleted = true;
+        room.UpdatedAt = DateTime.UtcNow.Ticks;
+        if (!room.IsLocalWorkspace)
+        {
+            try
+            {
+                await _cloudApi.UpdateRoomAsync(room);
+            }
+            catch
+            {
+                // Still remove locally; cloud sync will reconcile
+            }
+        }
+
+        await _secretStore.RemoveAsync(LedgerWorkspaceService.SecretKeyForRoom(room.Id));
+        await _store.DeleteRoomDataLocallyAsync(room.Id);
+
+        if (string.Equals(_session.Current.ActiveRoomId, room.Id, StringComparison.Ordinal))
+        {
+            var remaining = (await _store.GetRoomsAsync())
+                .Where(r => !r.IsDeleted && !string.Equals(r.Id, room.Id, StringComparison.Ordinal))
+                .OrderBy(r => r.IsArchived)
+                .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+            await _session.SetActiveRoomIdAsync(remaining?.Id);
+        }
+
+        await PopulateRoomsAsync();
     }
 
     [RelayCommand]

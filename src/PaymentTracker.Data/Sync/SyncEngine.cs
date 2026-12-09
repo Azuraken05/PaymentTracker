@@ -107,9 +107,22 @@ public sealed class SyncEngine
             // 2. Discover cloud rooms & pull incremental updates
             var remoteRooms = await _cloudApi.GetRoomsAsync(ct);
             var remoteRoomIds = new HashSet<string>(StringComparer.Ordinal);
+            var activeRemoteRooms = new List<Room>();
             foreach (var (room, membership, secret) in remoteRooms)
             {
                 remoteRoomIds.Add(room.Id);
+                if (room.IsDeleted)
+                {
+                    await _secretStore.RemoveAsync(LedgerWorkspaceService.SecretKeyForRoom(room.Id));
+                    await _store.DeleteRoomDataLocallyAsync(room.Id);
+                    if (string.Equals(_session.Current.ActiveRoomId, room.Id, StringComparison.Ordinal))
+                    {
+                        await _session.SetActiveRoomIdAsync(null);
+                    }
+                    continue;
+                }
+
+                activeRemoteRooms.Add(room);
                 await _store.UpsertRoomAsync(room);
                 await _store.UpsertMemberAsync(membership);
                 if (!string.IsNullOrWhiteSpace(secret))
@@ -119,17 +132,47 @@ public sealed class SyncEngine
             }
 
             // Push any local cloud-eligible rooms missing from remote (e.g., created locally before first sync)
-            var localRooms = (await _store.GetRoomsAsync()).Where(r => !r.IsLocalWorkspace).ToList();
+            var localRooms = (await _store.GetRoomsAsync()).Where(r => !r.IsLocalWorkspace && !r.IsDeleted).ToList();
+            var roomsToPull = new List<Room>();
             foreach (var localRoom in localRooms)
             {
-                if (remoteRoomIds.Contains(localRoom.Id)) continue;
-                var secret = await _secretStore.GetAsync(LedgerWorkspaceService.SecretKeyForRoom(localRoom.Id))
-                             ?? RoomSecurityService.GenerateSigningSecretHex();
-                await _secretStore.SetAsync(LedgerWorkspaceService.SecretKeyForRoom(localRoom.Id), secret);
-                await _cloudApi.CreateRoomAsync(localRoom, secret, ct);
+                if (!remoteRoomIds.Contains(localRoom.Id))
+                {
+                    // Skip pushing an untouched auto-created "Personal Ledger" duplicate when remote rooms already exist
+                    if (activeRemoteRooms.Count > 0 &&
+                        string.Equals(localRoom.Name?.Trim(), "Personal Ledger", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var hasSections = (await _store.GetSectionsAsync(localRoom.Id)).Any(s => !s.IsDeleted);
+                        var hasPayments = (await _store.GetPaymentsByRoomAsync(localRoom.Id)).Any(p => !p.IsDeleted);
+                        var hasExpenses = (await _store.GetExpensesByRoomAsync(localRoom.Id)).Any(e => !e.IsDeleted);
+                        var hasDisbursements = (await _store.GetDisbursementsByRoomAsync(localRoom.Id)).Any(d => !d.IsDeleted);
+                        if (!hasSections && !hasPayments && !hasExpenses && !hasDisbursements)
+                        {
+                            await _secretStore.RemoveAsync(LedgerWorkspaceService.SecretKeyForRoom(localRoom.Id));
+                            await _store.DeleteRoomDataLocallyAsync(localRoom.Id);
+                            if (string.Equals(_session.Current.ActiveRoomId, localRoom.Id, StringComparison.Ordinal))
+                            {
+                                await _session.SetActiveRoomIdAsync(activeRemoteRooms[0].Id);
+                            }
+                            continue;
+                        }
+                    }
+
+                    var secret = await _secretStore.GetAsync(LedgerWorkspaceService.SecretKeyForRoom(localRoom.Id))
+                                 ?? RoomSecurityService.GenerateSigningSecretHex();
+                    await _secretStore.SetAsync(LedgerWorkspaceService.SecretKeyForRoom(localRoom.Id), secret);
+                    await _cloudApi.CreateRoomAsync(localRoom, secret, ct);
+                }
+
+                roomsToPull.Add(localRoom);
             }
 
-            foreach (var room in localRooms)
+            if (string.IsNullOrWhiteSpace(_session.Current.ActiveRoomId) && activeRemoteRooms.Count > 0)
+            {
+                await _session.SetActiveRoomIdAsync(activeRemoteRooms[0].Id);
+            }
+
+            foreach (var room in roomsToPull)
             {
                 var cursor = _cursors.GetCursor(room.Id);
                 var pull = await _cloudApi.PullChangesAsync(room.Id, cursor, ct);
@@ -197,6 +240,16 @@ public sealed class SyncEngine
     {
         foreach (var room in pull.Rooms)
         {
+            if (room.IsDeleted)
+            {
+                await _secretStore.RemoveAsync(LedgerWorkspaceService.SecretKeyForRoom(room.Id));
+                await _store.DeleteRoomDataLocallyAsync(room.Id);
+                if (string.Equals(_session.Current.ActiveRoomId, room.Id, StringComparison.Ordinal))
+                {
+                    await _session.SetActiveRoomIdAsync(null);
+                }
+                continue;
+            }
             var local = await _store.GetRoomAsync(room.Id);
             if (local is null || room.UpdatedAt >= local.UpdatedAt)
             {

@@ -1,4 +1,4 @@
-const CACHE_NAME = "pt-ledger-pwa-v21";
+const CACHE_NAME = "pt-ledger-pwa-v22";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -7,9 +7,9 @@ const APP_SHELL = [
   "/logo.png?v=2",
   "/js/env.js?v=8",
   "/js/crypto.js?v=7",
-  "/js/db.js?v=7",
+  "/js/db.js?v=8",
   "/js/export.js?v=6",
-  "/js/app.js?v=17",
+  "/js/app.js?v=18",
   "/admin/index.html",
   "/admin/styles.css?v=8",
   "/admin/app.js?v=7"
