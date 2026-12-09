@@ -345,10 +345,12 @@ async function loadPlatformOrgs() {
       <td class="mono small">${escapeHtml(o.EmailDomains || "—")}</td>
       <td class="mono">${o.Seats || 250}</td>
       <td><span class="pill ${o.LicenseStatus === "Suspended" || o.LicenseStatus === "Revoked" ? "bad" : "ok"}">${escapeHtml(o.LicenseStatus || "Active")}</span></td>
-      <td class="row-gap">
-        <button type="button" class="btn btn-primary btn-sm" data-manage-org="${o.id}">Manage Org</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-assign-co="${o.id}">Assign Co-Admin</button>
-        <button type="button" class="btn btn-danger btn-sm" data-toggle-org="${o.id}" data-cur-st="${escapeAttr(o.LicenseStatus || "Active")}">${o.LicenseStatus === "Suspended" ? "Activate" : "Suspend"}</button>
+      <td>
+        <div class="row-gap">
+          <button type="button" class="btn btn-primary btn-sm" data-manage-org="${o.id}">Manage Org</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-assign-co="${o.id}">Assign Co-Admin</button>
+          <button type="button" class="btn btn-danger btn-sm" data-toggle-org="${o.id}" data-cur-st="${escapeAttr(o.LicenseStatus || "Active")}">${o.LicenseStatus === "Suspended" ? "Activate" : "Suspend"}</button>
+        </div>
       </td>
     </tr>`).join("") || `<tr><td colspan="5" class="muted">No organizations provisioned yet.</td></tr>`;
 
@@ -429,10 +431,12 @@ async function loadUsers() {
         ${u.emailVerified ? '<span class="pill ok">VERIFIED</span>' : '<span class="pill warn">UNVERIFIED</span>'}
         ${u.isSuspended ? '<span class="pill bad">SUSPENDED</span>' : ""}
       </td>
-      <td class="row-gap">
-        <button type="button" class="btn btn-secondary btn-sm" data-plat-edit="${u.id}">Edit</button>
-        <button type="button" class="btn btn-accent btn-sm" data-plat-promo="${u.id}" data-plat-email="${escapeAttr(u.email)}">+30d Pro</button>
-        <button type="button" class="btn btn-danger btn-sm" data-plat-del="${u.id}">Delete</button>
+      <td>
+        <div class="row-gap">
+          <button type="button" class="btn btn-secondary btn-sm" data-plat-edit="${u.id}">Edit</button>
+          <button type="button" class="btn btn-accent btn-sm" data-plat-promo="${u.id}" data-plat-email="${escapeAttr(u.email)}">+30d Pro</button>
+          <button type="button" class="btn btn-danger btn-sm" data-plat-del="${u.id}">Delete</button>
+        </div>
       </td>
     </tr>`).join("") || `<tr><td colspan="4" class="muted">No Firebase users synced yet.</td></tr>`;
 
@@ -531,9 +535,11 @@ async function loadLicenses() {
       <td class="mono">${l.maxSeats || 250}</td>
       <td>${l.isActive ? '<span class="pill ok">ACTIVE</span>' : '<span class="pill bad">REVOKED</span>'}</td>
       <td>${escapeHtml(l.notes)}</td>
-      <td class="row-gap">
-        <button type="button" class="btn btn-secondary btn-sm" data-lic-tog="${l.id}" data-lic-act="${!!l.isActive}">${l.isActive ? "Disable" : "Enable"}</button>
-        <button type="button" class="btn btn-danger btn-sm" data-lic-del="${l.id}">Delete</button>
+      <td>
+        <div class="row-gap">
+          <button type="button" class="btn btn-secondary btn-sm" data-lic-tog="${l.id}" data-lic-act="${!!l.isActive}">${l.isActive ? "Disable" : "Enable"}</button>
+          <button type="button" class="btn btn-danger btn-sm" data-lic-del="${l.id}">Delete</button>
+        </div>
       </td>
     </tr>`).join("") || `<tr><td colspan="6" class="muted">No org licenses provisioned yet.</td></tr>`;
   document.querySelectorAll("[data-lic-tog]").forEach((b) => b.addEventListener("click", async () => {
@@ -619,10 +625,12 @@ async function loadOrgMembers() {
       <td><strong>${escapeHtml(m.userName || "Member")}</strong></td>
       <td class="mono">${escapeHtml(m.userEmail)}</td>
       <td><span class="pill ${cls}">${escapeHtml(m.role)}</span></td>
-      <td class="row-gap">
-        ${m.role === "Pending" ? `<button type="button" class="btn btn-accent btn-sm" data-org-admit="${m.id}">Admit</button>` : ""}
-        <button type="button" class="btn btn-secondary btn-sm" data-org-edit="${m.id}">Edit</button>
-        <button type="button" class="btn btn-danger btn-sm" data-org-rem="${m.id}">Remove</button>
+      <td>
+        <div class="row-gap">
+          ${m.role === "Pending" ? `<button type="button" class="btn btn-accent btn-sm" data-org-admit="${m.id}">Admit</button>` : ""}
+          <button type="button" class="btn btn-secondary btn-sm" data-org-edit="${m.id}">Edit</button>
+          <button type="button" class="btn btn-danger btn-sm" data-org-rem="${m.id}">Remove</button>
+        </div>
       </td>
     </tr>`;
   }).join("") || `<tr><td colspan="4" class="muted">No members inside this organization yet.</td></tr>`;
@@ -907,7 +915,7 @@ function renderTrackerRows() {
         ${keys.length ? `<div class="diff-grid">${keys.map((k) => `<div><strong>${escapeHtml(k)}</strong>${beforeObj[k] !== undefined ? `<div style="color:var(--danger);">Before: ${escapeHtml(JSON.stringify(beforeObj[k]))}</div>` : ""}${afterObj[k] !== undefined ? `<div style="color:var(--success);">After: ${escapeHtml(JSON.stringify(afterObj[k]))}</div>` : ""}</div>`).join("")}</div>` : ""}
         <div class="mono muted" style="font-size:10px;margin-top:6px;word-break:break-all;">SHA-256: ${escapeHtml(c.RowHash)}</div>
       </div>`;
-  }).join("") || `<div class="card muted">No CRUD events recorded for this organization yet.</div>`;
+  }).join("") || `<div class="card muted">No audit log events recorded for this organization yet.</div>`;
 }
 async function loadTracker() { await fetchOrgData(); renderTrackerRows(); }
 document.getElementById("adm-trk-op").addEventListener("change", renderTrackerRows);

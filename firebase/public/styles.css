@@ -166,6 +166,18 @@ code, .mono { font-family: "JetBrains Mono", monospace; font-variant-numeric: ta
   outline: none;
   padding: 10px 0;
 }
+.input-box select option, .input-box select optgroup,
+select option, select optgroup {
+  background-color: var(--surface-container);
+  color: var(--on-surface);
+}
+.input-box input:-webkit-autofill,
+.input-box input:-webkit-autofill:hover,
+.input-box input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--on-surface);
+  -webkit-box-shadow: 0 0 0 1000px var(--surface) inset;
+  transition: background-color 5000s ease-in-out 0s;
+}
 .input-box textarea { resize: vertical; min-height: 76px; }
 
 /* Buttons */

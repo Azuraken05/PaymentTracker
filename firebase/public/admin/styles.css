@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --surface: #f8fafc;
   --surface-container: #ffffff;
   --on-surface: #0f172a;
@@ -14,6 +15,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --surface: #0b1120;
   --surface-container: #131c31;
   --on-surface: #f1f5f9;
@@ -133,6 +135,10 @@ input, select {
   color: var(--on-surface);
   font-family: inherit;
   font-size: 14px;
+}
+select option, select optgroup {
+  background-color: var(--surface-container);
+  color: var(--on-surface);
 }
 
 .btn {
@@ -324,6 +330,7 @@ th, td {
   padding: 10px 12px;
   border-bottom: 1px solid var(--outline);
   text-align: left;
+  vertical-align: middle;
 }
 
 th {
@@ -411,8 +418,10 @@ th {
   font-weight: 600;
   flex-wrap: wrap;
 }
-.tier-banner.platform { background: rgba(79, 70, 229, 0.12); border: 1px solid rgba(79, 70, 229, 0.3); color: #4338ca; }
-.tier-banner.org { background: rgba(4, 120, 87, 0.12); border: 1px solid rgba(4, 120, 87, 0.28); color: #047857; }
+.tier-banner.platform { background: rgba(79, 70, 229, 0.12); border: 1px solid rgba(79, 70, 229, 0.35); color: #3730a3; }
+.tier-banner.org { background: rgba(4, 120, 87, 0.12); border: 1px solid rgba(4, 120, 87, 0.32); color: #065f46; }
+[data-theme="dark"] .tier-banner.platform { background: rgba(99, 102, 241, 0.18); border-color: rgba(129, 140, 248, 0.45); color: #e0e7ff; }
+[data-theme="dark"] .tier-banner.org { background: rgba(16, 185, 129, 0.16); border-color: rgba(52, 211, 153, 0.42); color: #a7f3d0; }
 
 .modal-backdrop {
   position: fixed;

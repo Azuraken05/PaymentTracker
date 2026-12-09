@@ -5,7 +5,11 @@ async function getQrFactory() {
   if (!qrFactoryPromise) {
     qrFactoryPromise = import("https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm")
       .then((m) => m.default || m)
-      .catch(() => null);
+      .catch(() => import("https://esm.sh/qrcode-generator@1.4.4").then((m) => m.default || m))
+      .catch(() => {
+        qrFactoryPromise = null;
+        return null;
+      });
   }
   return qrFactoryPromise;
 }
@@ -105,7 +109,7 @@ export function generateTurnoverSlipNo() {
 async function hmacSha256Bytes(secret, message) {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
-    "utf-8",
+    "raw",
     enc.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
