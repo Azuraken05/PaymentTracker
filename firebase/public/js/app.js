@@ -100,18 +100,26 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 
-window.addEventListener("beforeinstallprompt", (e) => {
-  e.preventDefault();
-  deferredInstallPrompt = e;
-  document.getElementById("btn-install-pwa")?.classList.remove("hidden");
-});
-
-document.getElementById("btn-install-pwa")?.addEventListener("click", async () => {
+async function triggerPwaInstall() {
   if (!deferredInstallPrompt) return;
   deferredInstallPrompt.prompt();
   await deferredInstallPrompt.userChoice;
   deferredInstallPrompt = null;
   document.getElementById("btn-install-pwa")?.classList.add("hidden");
+  document.getElementById("btn-install-pwa-mobile")?.classList.add("hidden");
+}
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  document.getElementById("btn-install-pwa")?.classList.remove("hidden");
+  document.getElementById("btn-install-pwa-mobile")?.classList.remove("hidden");
+});
+
+document.getElementById("btn-install-pwa")?.addEventListener("click", triggerPwaInstall);
+document.getElementById("btn-install-pwa-mobile")?.addEventListener("click", async () => {
+  closeMobileMenu();
+  await triggerPwaInstall();
 });
 
 function applyTheme() {
@@ -173,28 +181,39 @@ async function reloadData() {
 }
 
 function updateSyncChip(syncing = false) {
-  const chip = document.getElementById("sync-status-chip");
-  if (!chip) return;
+  const chips = [
+    document.getElementById("sync-status-chip"),
+    document.getElementById("mobile-sync-status-chip")
+  ].filter(Boolean);
+  if (!chips.length) return;
   const pending = state.cash.syncOutbox?.length || 0;
+  let cls = "sync-chip online";
+  let text = pending ? `Online · ${pending} pending` : "Online · Synced";
   if (syncing) {
-    chip.className = "sync-chip online";
-    chip.textContent = "Syncing...";
-    return;
+    text = "Syncing...";
+  } else if (!navigator.onLine) {
+    cls = "sync-chip offline";
+    text = pending ? `Offline · ${pending} pending` : "Offline · Cached";
   }
-  if (!navigator.onLine) {
-    chip.className = "sync-chip offline";
-    chip.textContent = pending ? `Offline · ${pending} pending` : "Offline · Cached";
-  } else {
-    chip.className = "sync-chip online";
-    chip.textContent = pending ? `Online · ${pending} pending` : "Online · Synced";
+  for (const chip of chips) {
+    chip.className = cls;
+    chip.textContent = text;
   }
 }
 
 function applyOrgBranding() {
   const titleEl = document.getElementById("sidebar-brand-title");
   const logoEl = document.getElementById("sidebar-brand-logo");
-  if (titleEl && state.orgConfig?.Name) titleEl.textContent = state.orgConfig.Name;
-  if (logoEl && state.orgConfig?.LogoUrl) logoEl.src = state.orgConfig.LogoUrl;
+  const mobileTitleEl = document.getElementById("mobile-menu-title");
+  const mobileLogoEl = document.getElementById("mobile-menu-logo");
+  if (state.orgConfig?.Name) {
+    if (titleEl) titleEl.textContent = state.orgConfig.Name;
+    if (mobileTitleEl) mobileTitleEl.textContent = state.orgConfig.Name;
+  }
+  if (state.orgConfig?.LogoUrl) {
+    if (logoEl) logoEl.src = state.orgConfig.LogoUrl;
+    if (mobileLogoEl) mobileLogoEl.src = state.orgConfig.LogoUrl;
+  }
 }
 
 const STORE_TO_ENTITY = {
@@ -238,7 +257,7 @@ window.addEventListener("online", async () => {
 });
 window.addEventListener("offline", () => updateSyncChip(false));
 
-document.getElementById("sync-status-chip")?.addEventListener("click", async () => {
+async function triggerManualSync() {
   if (!navigator.onLine) return;
   updateSyncChip(true);
   if (state.mode === "cloud" && state.user) {
@@ -248,6 +267,12 @@ document.getElementById("sync-status-chip")?.addEventListener("click", async () 
   }
   await reloadData();
   renderView();
+}
+
+document.getElementById("sync-status-chip")?.addEventListener("click", triggerManualSync);
+document.getElementById("mobile-sync-status-chip")?.addEventListener("click", async () => {
+  await triggerManualSync();
+  closeMobileMenu();
 });
 
 function activeRoom() {
@@ -598,21 +623,75 @@ onFirebaseAuthChange(async (fbUser) => {
 });
 
 /* ---------- Navigation ---------- */
-document.querySelectorAll(".nav-item").forEach((btn) => {
+const MOBILE_DRAWER_NAVS = new Set(["cash", "tracker", "student", "me"]);
+
+function openMobileMenu() {
+  const backdrop = document.getElementById("mobile-menu-backdrop");
+  const btn = document.getElementById("btn-mobile-menu");
+  if (!backdrop) return;
+  backdrop.classList.remove("hidden");
+  btn?.setAttribute("aria-expanded", "true");
+}
+
+function closeMobileMenu() {
+  const backdrop = document.getElementById("mobile-menu-backdrop");
+  const btn = document.getElementById("btn-mobile-menu");
+  if (!backdrop) return;
+  backdrop.classList.add("hidden");
+  btn?.setAttribute("aria-expanded", "false");
+}
+
+function syncNavActiveState() {
+  document.querySelectorAll(".nav-item[data-nav]").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-nav") === state.nav);
+  });
+  document.getElementById("btn-mobile-menu")?.classList.toggle("active", MOBILE_DRAWER_NAVS.has(state.nav));
+  document.querySelectorAll(".mobile-menu-item[data-mobile-nav]").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-mobile-nav") === state.nav);
+  });
+}
+
+document.querySelectorAll(".nav-item[data-nav]").forEach((btn) => {
   btn.addEventListener("click", () => {
     state.nav = btn.getAttribute("data-nav");
     if (state.nav !== "ledger") state.activeSectionId = null;
     if (state.nav !== "scan") stopScanner();
-    document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b === btn));
+    closeMobileMenu();
+    syncNavActiveState();
     renderView();
   });
+});
+
+document.getElementById("btn-mobile-menu")?.addEventListener("click", () => {
+  const backdrop = document.getElementById("mobile-menu-backdrop");
+  if (backdrop?.classList.contains("hidden")) openMobileMenu();
+  else closeMobileMenu();
+});
+document.getElementById("btn-mobile-menu-close")?.addEventListener("click", closeMobileMenu);
+document.getElementById("mobile-menu-backdrop")?.addEventListener("click", (e) => {
+  if (e.target.id === "mobile-menu-backdrop") closeMobileMenu();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeMobileMenu();
+});
+document.querySelectorAll(".mobile-menu-item[data-mobile-nav]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const nav = btn.getAttribute("data-mobile-nav");
+    closeMobileMenu();
+    if (nav) goNav(nav);
+  });
+});
+document.getElementById("btn-signout-mobile")?.addEventListener("click", () => {
+  closeMobileMenu();
+  document.getElementById("btn-signout-side")?.click();
 });
 
 function goNav(nav, sectionId = null) {
   state.nav = nav;
   state.activeSectionId = sectionId;
   if (nav !== "scan") stopScanner();
-  document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.getAttribute("data-nav") === nav));
+  closeMobileMenu();
+  syncNavActiveState();
   renderView();
 }
 
@@ -620,7 +699,10 @@ function goNav(nav, sectionId = null) {
 function renderView() {
   if (clockInterval) { clearInterval(clockInterval); clockInterval = null; }
   const room = activeRoom();
-  document.getElementById("sidebar-room-name").textContent = room?.Name || "Personal Ledger";
+  const roomLabel = room?.Name || "Personal Ledger";
+  document.getElementById("sidebar-room-name").textContent = roomLabel;
+  const mobileRoomEl = document.getElementById("mobile-menu-room-name");
+  if (mobileRoomEl) mobileRoomEl.textContent = roomLabel;
   const main = document.getElementById("main-content");
 
   if (state.nav === "home") renderHome(main, room);
