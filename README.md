@@ -4,37 +4,38 @@
 
 **Student payment tracking · tamper-proof QR receipts · treasury reconciliation**
 
-A cross-platform treasury system for schools and student organizations: record money in and money
-out, issue HMAC-signed QR receipts that anyone can verify later, manage an org from a web admin
-console, and close the day with cash that always balances.
+A cross-platform treasury system for schools and student organizations. Record money in and money out,
+issue signed QR receipts that anyone can verify later, manage an organization from a web admin console,
+and close the day with cash that balances.
 
 [![.NET](https://img.shields.io/badge/.NET-10-512BD4)](https://dotnet.microsoft.com/)
 [![C#](https://img.shields.io/badge/C%23-13-239120)](https://learn.microsoft.com/dotnet/csharp/)
 [![.NET MAUI](https://img.shields.io/badge/.NET%20MAUI-Android%20·%20iOS%20·%20Windows%20·%20macOS-512BD4)](https://dotnet.microsoft.com/apps/maui)
-[![Blazor](https://img.shields.io/badge/Blazor-Web%20app%20%26%20Admin-512BD4)](https://dotnet.microsoft.com/apps/aspnet/web-apps/blazor)
+[![Blazor](https://img.shields.io/badge/Blazor-Web%20%26%20Admin-512BD4)](https://dotnet.microsoft.com/apps/aspnet/web-apps/blazor)
 [![ASP.NET Core](https://img.shields.io/badge/ASP.NET%20Core-SignalR-512BD4)](https://learn.microsoft.com/aspnet/core/)
 [![SQLite](https://img.shields.io/badge/SQLite-offline%20first-003B57)](https://www.sqlite.org/)
-[![Platforms](https://img.shields.io/badge/platforms-Android%20·%20iOS%20·%20Windows%20·%20macOS%20·%20Web-34D399)]()
+[![Firebase](https://img.shields.io/badge/Firebase-Auth%20·%20Hosting-FFCA28)](https://firebase.google.com/)
 
 </div>
 
 ---
 
 ## Table of contents
+
 - [Overview](#overview)
 - [Features](#features)
 - [Tech stack](#tech-stack)
-- [Project layout](#project-layout)
+- [Project structure](#project-structure)
 - [Getting started](#getting-started)
 - [Configuration](#configuration)
-- [Roles & access](#roles--access)
-- [Admin consoles](#admin-consoles)
+- [Roles and access](#roles-and-access)
 - [Ledger Assistant (AI)](#ledger-assistant-ai)
 - [Security](#security)
-- [Monetization](#monetization)
-- [Theming & accessibility](#theming--accessibility)
+- [Free vs Pro](#free-vs-pro)
+- [Theming and accessibility](#theming-and-accessibility)
 - [Cloud API](#cloud-api)
 - [Testing](#testing)
+- [Documentation](#documentation)
 - [Roadmap](#roadmap)
 - [License](#license)
 
@@ -42,246 +43,308 @@ console, and close the day with cash that always balances.
 
 ## Overview
 
-QR Payment Tracker is built for the people who collect money for a division or org. A treasurer
-records a payment, the app issues a **tamper-evident QR receipt**, and anyone can scan that receipt
-later to confirm it is authentic, voided, or forged. Multiple collectors stay in sync, cash out
-(refunds and fund releases) is tracked alongside cash in, and a **cash turnover** flow makes sure the
-physical cash that changes hands always reconciles.
+QR Payment Tracker is built for the treasurers and collectors who handle money for a class, division
+or organization.
 
-It runs on **mobile, desktop, and the web** from one shared codebase, works **offline after sign-in**,
-and gives each school/organization its own **web admin console**.
+1. A collector records a payment.
+2. The app issues a **tamper-evident QR receipt**.
+3. Anyone can scan that receipt later to see whether it is **Authentic**, **Voided** or **Tampered**.
 
-- **Currency:** Philippine Peso (`₱#,##0.00`, `en-PH`), stored as `decimal`.
-- **Offline-first:** every ledger table lives in on-device SQLite; cloud sync is additive.
-- **Tamper-evident:** receipts and turnover slips are HMAC-SHA256 signed and verifiable on-device.
-- **Account required:** sign-in is mandatory; the app then works offline and syncs when back online.
+Several collectors stay in sync. Money going out (refunds, fund releases, expenses) is tracked next to
+money coming in, and a **cash turnover** flow checks that the physical cash handed over matches the
+ledger.
+
+One codebase runs on **Android, iOS, Windows, macOS and the web**. The app works **offline after the
+first sign-in** and syncs when it is back online.
+
+| | |
+|---|---|
+| **Currency** | Philippine Peso (`₱#,##0.00`, `en-PH`), stored as `decimal` |
+| **Offline-first** | Every ledger table lives in on-device SQLite; cloud sync is added on top |
+| **Tamper-evident** | Receipts and turnover slips are HMAC-SHA256 signed and verified on-device |
+| **Accounts** | Sign-in is required once; after that the app works offline |
 
 ## Features
 
-- **Secure accounts, offline-first** — mandatory email/password or Microsoft sign-in with email
-  verification; after the first online sign-in the app records offline and auto-syncs on reconnect.
-- **Multi-item receipts** — one receipt can hold many line items across categories (e.g. Props
-  pom-poms + sticker **and** a Division Shirt), priced from an org-defined catalog.
-- **Bulk / split receipts** — pay for several players in one entry and issue a **separate, uniquely
-  signed QR receipt per player** — each verifies on its own.
-- **Tamper-evident QR receipts & verifier** — HMAC-SHA256 signed QR (backward compatible with the
-  original Android/Java app), live camera & gallery decoding, paper-ticket PNG export & share, and a
-  verifier that returns Authentic / Voided / Tampered.
-- **Money in AND money out** — payments (cash in) plus **disbursements/releases** (refunds, fund
-  releases, remittances, reimbursements, advances) and categorized expenses; `Net = Gross − Expenses
-  − Disbursements`.
-- **Duplicate payment guard** — per-item guard blocks accidental double payments, shows the existing
-  receipt, and logs every override with a reason.
-- **Cash turnover & reconciliation** — denomination counter (`₱1,000` → `₱1`), per-collector
-  cash-on-hand, owner confirm/dispute, and signed QR turnover slips.
-- **Roster & export** — per-student paid/partial/unpaid roster, merged-subfolder totals, and Excel
-  (`.xlsx`) export (Pro).
-- **Change History** — append-only, **hash-chained** log of every Create/Update/Delete with
-  field-level diffs, filters, per-entity history, and an integrity "Verify log" action.
-- **Org configuration (Co-Admin)** — each school/org sets its own **identity format** (student-number
-  label/prefix/length/pattern), **category & item catalog**, and **branding**.
-- **Web app + two-tier admin console** — the full app runs in the browser; a **Platform Admin**
-  console manages all orgs and a separate **Org Co-Admin** console manages one org.
-- **Ledger Assistant (AI)** — optional, online-only natural-language Q&A over an org's ledger,
-  subscription-gated (see below).
-- **Monetization & theming** — freemium feature gates, store billing, a Home-only AdMob banner, and
-  7 WCAG-AA palettes with System/Light/Dark/AMOLED modes.
+**Payments and receipts**
+- **Multi-item receipts** – one receipt can hold several line items from an org-defined catalog
+  (for example a Division Shirt plus props).
+- **Bulk / split receipts** – pay for several students in one entry and get a separate, uniquely
+  signed QR receipt for each.
+- **QR verifier** – scan with the camera or decode from a gallery image. Also verifies receipts made
+  by the original Android (Java) version of the app.
+- **Receipt tickets** – export and share a receipt as a PNG "paper ticket".
+- **Duplicate payment guard** – blocks accidental double payments per item, shows the existing receipt,
+  and logs every override with a reason.
+
+**Treasury**
+- **Money in and money out** – payments, disbursements (refunds, fund releases, remittances,
+  reimbursements, advances) and categorized expenses. `Net = Gross − Expenses − Disbursements`.
+- **Cash turnover** – denomination counter (₱1,000 down to ₱1), cash on hand per collector,
+  owner confirm/dispute, and signed QR turnover slips.
+- **Roster and export** – paid / partial / unpaid status per student, subfolder totals, and Excel
+  (`.xlsx`) export.
+- **Change History** – append-only, hash-chained log of every create / update / delete, with
+  field-level diffs and a "Verify log" integrity check.
+
+**Organization and platform**
+- **Org configuration** – each school or org sets its own student-number format, item catalog and
+  branding.
+- **Web app** – the full app runs in the browser (Blazor, plus a Firebase-hosted web build).
+- **Two-tier admin console** – a Platform Admin console for all orgs and an Org Co-Admin console for
+  one org.
+- **Ledger Assistant** – optional AI Q&A over the ledger (see below).
+- **App Lock** – fingerprint / biometric lock on supported devices.
+- **Backup and restore** – JSON backup of local workspaces.
 
 ## Tech stack
 
 | Layer | Technology |
 |---|---|
-| Mobile/desktop | .NET 10, C# 13, **.NET MAUI** (XAML + MVVM, CommunityToolkit.Mvvm) |
-| Web app & admin | **Blazor** (interactive), shared `Core` + components |
+| Mobile / desktop | .NET 10, C# 13, **.NET MAUI** (XAML + MVVM with CommunityToolkit.Mvvm) |
+| Web app and admin | **Blazor**, sharing `Core` and Razor components |
 | Local data | **SQLite** (`sqlite-net-pcl`), `PRAGMA user_version` migrations, sync outbox |
 | QR | `ZXing.Net.Maui` (scan + generate), `ZXing.Net` + SkiaSharp (decode from image) |
-| Backend | **ASP.NET Core** (.NET 10) REST API + **SignalR** hub |
-| Auth / media | Firebase Authentication (+ Microsoft/Entra), Cloudinary (server-signed uploads) |
-| AI (optional) | Groq (generation) + Gemini (embeddings), server-side only |
+| Backend | **ASP.NET Core** REST API + **SignalR** hub, JWT auth, SQLite (WAL) |
+| Auth / media | Firebase Authentication, Cloudinary uploads |
+| AI (optional) | Groq (answers) + Gemini (embeddings), server-side only |
+| Billing / ads | `Plugin.InAppBilling`, `Plugin.MauiMTAdmob` |
 | Export | MiniExcel (`.xlsx`) |
-| Tests | xUnit (Core + `WebApplicationFactory` integration) |
+| Tests | xUnit, `WebApplicationFactory` integration tests |
 
-## Project layout
+## Project structure
+
 ```
 PaymentTracker.sln
-├─ src/PaymentTracker.Core/        # platform-free domain, rules, crypto, themes, export
-├─ src/PaymentTracker.Data/        # SQLite repos, migrations, SyncEngine, cloud APIs
-├─ src/PaymentTracker.App/         # .NET MAUI app: Android, Windows, iOS/Mac Catalyst
-├─ src/PaymentTracker.Web/         # Blazor web app (same app in a browser)
-├─ src/PaymentTracker.AdminWeb/    # Blazor admin console (Platform Admin + Org Co-Admin)
-├─ src/PaymentTracker.Shared.UI/   # Razor components shared by Web + AdminWeb
-├─ src/PaymentTracker.Server/      # ASP.NET Core REST API + SignalR hub
-├─ tests/PaymentTracker.Core.Tests/
-├─ tests/PaymentTracker.Server.Tests/
-├─ firebase/                       # Firestore rules + hosting
-└─ docs/                           # API_CONTRACT · ARCHITECTURE · MONETIZATION · THEMING · ADMIN_CONSOLE
+├─ src/
+│  ├─ PaymentTracker.Core/        # Platform-free domain models, rules, crypto, themes, export
+│  ├─ PaymentTracker.Data/        # SQLite store, migrations, SyncEngine, cloud API clients
+│  ├─ PaymentTracker.App/         # .NET MAUI app (Android, iOS, Windows, Mac Catalyst)
+│  ├─ PaymentTracker.Web/         # Blazor web version of the app
+│  ├─ PaymentTracker.AdminWeb/    # Blazor admin console (Platform Admin + Org Co-Admin)
+│  ├─ PaymentTracker.Shared.UI/   # Razor components shared by Web and AdminWeb
+│  └─ PaymentTracker.Server/      # ASP.NET Core REST API, SignalR hub, admin console UI
+├─ tests/
+│  ├─ PaymentTracker.Core.Tests/
+│  └─ PaymentTracker.Server.Tests/
+├─ firebase/                      # Firestore rules + static web hosting (app + /admin)
+├─ docs/                          # Architecture, API contract, admin, monetization, theming
+├─ .env.example                   # Template for local secrets
+└─ SECURITY.md
 ```
 
 ## Getting started
 
-**Prerequisites:** .NET 10 SDK and the MAUI workloads (`dotnet workload install maui`).
+### Prerequisites
 
-### 1. Run the tests
-```powershell
+- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- MAUI workload: `dotnet workload install maui`
+- Android SDK (for Android builds); a Mac with Xcode for iOS / Mac Catalyst builds
+- Optional: [Firebase CLI](https://firebase.google.com/docs/cli) to deploy the hosted web build
+
+### 1. Clone and set up secrets
+
+```bash
+git clone https://github.com/Azuraken05/PaymentTracker.git
+cd PaymentTracker
+cp .env.example .env          # then fill in your own values
+```
+
+See [Configuration](#configuration) for what each value does. **Never commit `.env`.**
+
+### 2. Run the tests
+
+```bash
 dotnet test PaymentTracker.sln -c Release
 ```
 
-### 2. Run the server + admin console
-```powershell
-dotnet run --project src/PaymentTracker.Server/PaymentTracker.Server.csproj
-```
-The admin console is served by the Server project on its local URL. Create the first admin and all
-secrets through configuration — see [Configuration](#configuration) and [`SECURITY.md`](SECURITY.md).
+### 3. Run the server (API + admin console)
 
-### 3. Run the web app
-```powershell
-dotnet run --project src/PaymentTracker.Web/PaymentTracker.Web.csproj
+```bash
+dotnet run --project src/PaymentTracker.Server
 ```
 
-### 4. Build the MAUI app
-```powershell
-dotnet build src/PaymentTracker.App/PaymentTracker.App.csproj -f net10.0-windows10.0.19041.0 -c Debug
-dotnet build src/PaymentTracker.App/PaymentTracker.App.csproj -f net10.0-android -c Debug
+The server listens on `http://localhost:5180` (or `https://localhost:7180` with the `https` profile)
+and serves the admin console at `/admin`. The first admin account is created from `SERVER_ADMIN_EMAIL`
+and `SERVER_ADMIN_PASSWORD`.
+
+### 4. Run the web app and Blazor admin
+
+```bash
+dotnet run --project src/PaymentTracker.Web        # https://localhost:45584
+dotnet run --project src/PaymentTracker.AdminWeb   # https://localhost:45583
 ```
-> iOS and Mac Catalyst compile from the same codebase but require a Mac to build.
+
+### 5. Build the MAUI app
+
+```bash
+# Android
+dotnet build src/PaymentTracker.App -f net10.0-android -c Debug
+
+# Windows
+dotnet build src/PaymentTracker.App -f net10.0-windows10.0.19041.0 -c Debug
+```
+
+> iOS and Mac Catalyst build from the same code but need a Mac.
+> Minimum versions: Android 7.0 (API 24), iOS 15, Mac Catalyst 17, Windows 10 1809.
+
+Without a server URL, the app runs against a built-in simulated cloud, so you can try it fully offline.
+
+### 6. (Optional) Deploy the Firebase web build
+
+```bash
+cp firebase/public/js/env.example.js firebase/public/js/env.js   # fill in, never commit
+cd firebase
+firebase deploy
+```
 
 ## Configuration
 
-All secrets are supplied at runtime, never committed. Use `dotnet user-secrets` in development and
-environment variables in production.
+All secrets are supplied at runtime and are never committed. The projects read a `.env` file from the
+app folder or the repository root (see `.env.example`). Real environment variables and
+`appsettings.json` values also work; for the server, a value in `appsettings.json` wins over `.env`.
 
-| Setting | Purpose |
-|---|---|
-| Firebase credentials | Authentication |
-| Cloudinary credentials | Proof-image upload (server-signed) |
-| `Groq:ApiKey` | Ledger Assistant generation (optional) |
-| `Gemini:ApiKey` | Ledger Assistant embeddings (optional) |
-| Admin bootstrap | First admin account for the console |
+| Variable | Used by | Purpose |
+|---|---|---|
+| `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_AUTH_DOMAIN`, … | App, Web | Firebase Authentication |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_UPLOAD_PRESET`, `CLOUDINARY_FOLDER` | App, Web | Proof-photo uploads |
+| `PLATFORM_ADMIN_EMAILS` | Admin | Allow-list of Platform Admin accounts |
+| `SERVER_JWT_SIGNING_SECRET` | Server | JWT signing key (at least 32 random characters) |
+| `SERVER_ADMIN_EMAIL`, `SERVER_ADMIN_PASSWORD` | Server | First admin account for the console |
+| `GROQ_API_KEY` | Server | Ledger Assistant answers (optional) |
+| `GEMINI_API_KEY` | Server | Ledger Assistant embeddings (optional) |
 
-```powershell
-dotnet user-secrets init   --project src/PaymentTracker.Server/PaymentTracker.Server.csproj
-dotnet user-secrets set "Groq:ApiKey"   "<key>" --project src/PaymentTracker.Server/PaymentTracker.Server.csproj
-dotnet user-secrets set "Gemini:ApiKey" "<key>" --project src/PaymentTracker.Server/PaymentTracker.Server.csproj
+Other server settings (database path, token lifetimes, Assistant query limits and models) live in
+`src/PaymentTracker.Server/appsettings.json` under `ServerOptions`, `AdminSeed` and `AssistantOptions`.
+
+To use `dotnet user-secrets` instead of `.env` for the server:
+
+```bash
+dotnet user-secrets init --project src/PaymentTracker.Server
+dotnet user-secrets set "ServerOptions:JwtSigningSecret" "<secret>" --project src/PaymentTracker.Server
+dotnet user-secrets set "AssistantOptions:Groq:ApiKey"   "<key>"    --project src/PaymentTracker.Server
+dotnet user-secrets set "AssistantOptions:Gemini:ApiKey" "<key>"    --project src/PaymentTracker.Server
 ```
 
-Do not place keys, passwords, or service-account files in the repository. See [`SECURITY.md`](SECURITY.md)
-for the full list and the `.gitignore` to use.
+## Roles and access
 
-## Roles & access
-
-| Role | Scope | Capabilities |
+| Role | Scope | Can do |
 |---|---|---|
-| **Platform Admin** | Whole platform (operator) | All orgs, issue/revoke licenses + seats, global user directory, platform billing/metrics |
-| **Org Co-Admin** | One organization | Admit officers/students, identity format, catalog, branding, org users, org Change History |
-| **Owner** | One room | Everything in the room incl. settings, members, security, deletion |
+| **Platform Admin** | Whole platform | All orgs, issue / revoke licenses and seats, global users, billing and metrics |
+| **Org Co-Admin** | One organization | Admit officers and students, ID format, catalog, branding, org Change History |
+| **Owner** | One room | Everything in the room, including settings, members, security and deletion |
 | **Collector** | One room | Folders, payments, expenses, releases, roster, scan, export, void |
-| **Auditor** | One room | Read-only + scan/verify |
+| **Auditor** | One room | Read-only, plus scan / verify |
 
-Controls a role cannot use are hidden and disabled in the UI **and** re-checked in the service layer
-(and again on the server).
-
-## Admin consoles
-
-Two tiers, two distinct UIs, both gated on the server (not just by hiding nav):
-- **Platform Admin** (`/admin/platform/*`, claim `platformadmin` — a fixed server-side allow-list):
-  cross-org operator console.
-- **Org Co-Admin** (`/admin/org/*`, claim `coadmin` + `orgId`): the school/org that bought a license,
-  scoped to its own org only.
-
-Unauthorized or cross-org/cross-tier requests return HTTP **403**. Each console can edit and delete
-users within its scope; deletes are confirmed and audited.
+Controls a role cannot use are hidden in the UI **and** checked again in the service layer and on
+the server. Admin routes are split by tier (`/admin/platform/*` and `/admin/org/*`); cross-tier or
+cross-org requests return HTTP **403**. Details: [`docs/ADMIN_CONSOLE.md`](docs/ADMIN_CONSOLE.md).
 
 ## Ledger Assistant (AI)
 
-An **optional, online-only** assistant that answers natural-language questions over an org's ledger
-("How much did Props collect this semester?", "Who still owes the division shirt?"). It opens from a
-chat button in the bottom-right corner.
+An **optional, online-only** chat assistant that answers questions about an org's ledger, such as
+"How much did Props collect this semester?" or "Who still owes for the division shirt?"
 
-- **Grounded:** all money figures come from deterministic database queries — the model never computes
-  or invents amounts; answers cite the real records used.
-- **Isolated:** every query is filtered server-side by org, room, and role; one org can never see
-  another's data.
-- **Server-side only:** the model API key stays on the server; disabled when offline.
-- **Subscription-gated:** the free tier is limited (query cap, current room only); Pro/Org plans
-  raise the cap and add cross-room queries and scheduled insights.
-- **Providers:** Groq (generation) + Gemini (embeddings), swappable behind `ILlmProvider` /
-  `IEmbeddingProvider`.
+- **Grounded** – money figures come from database queries; the model never calculates or invents
+  amounts, and answers cite the records used.
+- **Isolated** – every query is filtered on the server by org, room and role.
+- **Server-side keys** – API keys never reach the client; the feature is off when offline.
+- **Usage limits** – monthly query caps per plan (Free / Pro / Org), set in `AssistantOptions`.
+- **Swappable providers** – behind `ILlmProvider` and `IEmbeddingProvider`.
 
 ## Security
 
-- **Credentials:** PBKDF2-HMAC-SHA256 (65,536 iterations, 256-bit key, 16-byte salt, constant-time
-  compare), Android-vector compatible.
-- **Receipts/slips:** HMAC-SHA256 signed; QR payload `receiptNo|signature`; tamper/void detected on
-  verify.
-- **Change History:** append-only, hash-chained for tamper evidence.
-- **Admin authz:** server-side per tier + `OrgId`; role claims server-signed, never from client input.
-- **Media:** server-signed upload URLs; clients never hold storage secrets.
+- **Passwords and room keys:** PBKDF2-HMAC-SHA256 (65,536 iterations, 256-bit key, 16-byte salt,
+  constant-time compare).
+- **Receipts and slips:** HMAC-SHA256 signed; QR payload `receiptNo|signature`.
+- **Change History:** append-only and hash-chained.
+- **Admin access:** enforced on the server per tier and org; role claims are server-signed.
+- **Media:** signed upload URLs; clients never hold storage secrets.
 
-**Before pushing to GitHub, read [`SECURITY.md`](SECURITY.md)** — it lists the secrets to keep out of
-the repo, a ready `.gitignore`, and how to scan and rotate.
+**Read [`SECURITY.md`](SECURITY.md) before pushing or deploying.** It lists the files that must stay
+out of the repo, a `.gitignore` to use, and how to rotate a leaked key.
 
-## Monetization
+## Free vs Pro
 
 | Capability | Free | Pro |
 |---|---|---|
 | Active cloud rooms | Up to 2 | Unlimited |
 | Members per room | Owner + 2 | Unlimited |
 | Excel export | 🔒 | ✅ |
-| Custom receipt prefix & footer | 🔒 | ✅ |
+| Custom receipt prefix and footer | 🔒 | ✅ |
 | Ledger Assistant | Limited | Higher cap + cross-room |
 | Themes | 3 palettes | All 7 + custom accent |
 | Ads | Home banner | None |
 
-- **Room Pro Pass** (`room_pro_semester`) — ₱149 / semester · **Pro Monthly** (`pro_monthly`) — ₱99 /
-  month · **Remove Ads** (`remove_ads`) — ₱79 one-time · **Campus / Org License** — provisioned
-  server-side ("Licensed by {Org}"). Digital upgrades use native store billing; no in-app GCash/Maya
-  for digital unlocks. Expired entitlements never delete data — over-limit rooms become read-only.
+Plans: **Room Pro Pass** (₱149 / semester), **Pro Monthly** (₱99 / month), **Remove Ads** (₱79
+one-time), and **Campus / Org License** (set up on the server). Purchases use native store billing.
+When a plan expires, no data is deleted; rooms over the limit become read-only.
+See [`docs/MONETIZATION.md`](docs/MONETIZATION.md).
 
-## Theming & accessibility
+## Theming and accessibility
 
-Seven WCAG-AA palettes — Ledger Navy (default), Campus Maroon, Ocean Teal, Forest Sage, Sunset Amber,
-Royal Violet, Custom Accent — each with System/Light/Dark and AMOLED Black. Themes swap at runtime
-with no restart. All text, inputs, placeholders, and dropdown options stay readable in every theme;
-success/warning/danger colors stay fixed so verifier verdicts never change meaning. Every screen is
-responsive from phone to desktop to web.
+Seven WCAG-AA palettes (Ledger Navy, Campus Maroon, Ocean Teal, Forest Sage, Sunset Amber, Royal
+Violet, Custom Accent), each with System / Light / Dark / AMOLED modes. Themes switch without a
+restart. Success / warning / danger colors stay fixed, so verifier results always mean the same thing.
+Layouts adapt from phone to desktop: a tab bar on phones, a side rail on wide screens.
+See [`docs/THEMING.md`](docs/THEMING.md).
 
 ## Cloud API
 
-REST + SignalR, defined in [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).
+REST + SignalR. Full contract: [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).
+
 ```
-Auth     POST /auth/register · /auth/login · /auth/refresh · /auth/verify-email
-         /auth/forgot-password · /auth/change-password · PATCH /auth/profile · DELETE /auth/account
-Orgs     GET/POST /orgs · PATCH /orgs/{id} · members · GET/PUT /orgs/{id}/policy · catalog
-Rooms    GET/POST /rooms · PATCH/DELETE /rooms/{id} · POST /rooms/join · /rooms/{id}/rotate
-Members  GET /rooms/{id}/members · PATCH/DELETE /rooms/{id}/members/{uid}
-Sync     POST /rooms/{id}/sync/push · GET /rooms/{id}/sync/pull?since={cursor}
-Realtime SignalR hub /hubs/rooms → RoomChanged · MemberRevoked · RoomDeleted
-Media    POST /media/upload-url      Billing  POST /billing/verify · GET /me/entitlements
+Auth      POST /auth/register · /auth/login · /auth/refresh · /auth/verify-email
+          POST /auth/forgot-password · /auth/change-password
+          PATCH /auth/profile · DELETE /auth/account
+Orgs      GET/POST /orgs · PATCH /orgs/{id} · members · GET/PUT /orgs/{id}/policy · catalog
+Rooms     GET/POST /rooms · PATCH/DELETE /rooms/{id} · POST /rooms/join · /rooms/{id}/rotate
+Members   GET /rooms/{id}/members · PATCH/DELETE /rooms/{id}/members/{uid}
+Sync      POST /rooms/{id}/sync/push · GET /rooms/{id}/sync/pull?since={cursor}
+Realtime  SignalR /hubs/rooms → RoomChanged · MemberRevoked · RoomDeleted
+Media     POST /media/upload-url
+Billing   POST /billing/verify · GET /me/entitlements
+Admin     /api/admin/*
 ```
 
 ## Testing
-```powershell
+
+```bash
 dotnet test PaymentTracker.sln -c Release
 ```
-Covers: per-item duplicate guard, line-item totals, bulk split = N signed receipts, net with
-disbursements, HMAC + Android compatibility, PBKDF2 vectors, migration upgrade (zero loss),
-hash-chain verify + tamper detection, role/tier matrix, cross-tier/cross-org 403, and room-create
-sync. See `QA_Checklist.md` for the manual test checklist.
+
+The suites cover the duplicate guard, line-item totals, bulk split receipts, net totals with
+disbursements, HMAC signing (including legacy Android receipts), PBKDF2 test vectors, database
+migrations with zero data loss, hash-chain tamper detection, the role / tier matrix, cross-org 403s,
+sync conflicts, signed media, and the Ledger Assistant.
+
+## Documentation
+
+| Doc | Contents |
+|---|---|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Solution layout, write pipeline, sync and conflict rules, crypto compatibility |
+| [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) | REST and SignalR endpoints |
+| [`docs/ADMIN_CONSOLE.md`](docs/ADMIN_CONSOLE.md) | Platform Admin and Org Co-Admin consoles |
+| [`docs/MONETIZATION.md`](docs/MONETIZATION.md) | Plans, feature gates, billing |
+| [`docs/THEMING.md`](docs/THEMING.md) | Palettes, modes, contrast rules |
+| [`SECURITY.md`](SECURITY.md) | Secrets checklist and vulnerability reporting |
 
 ## Roadmap
+
 - [x] MAUI app, local SQLite, QR receipts, cash turnover, theming
 - [x] ASP.NET Core server, SignalR sync, admin console, store-billing verification
-- [x] Mandatory accounts, multi-item + bulk receipts, cash-out ledger, two-tier admin, web app,
+- [x] Required accounts, multi-item and bulk receipts, money-out ledger, two-tier admin, web app,
       Change History, org configuration, Ledger Assistant
 - [ ] Push notifications for approvals and turnover disputes
-- [ ] PDF statement exports
+- [ ] PDF statement export
 
 ## License
-No license file is included yet. Until a `LICENSE` is added, this project is **"all rights reserved"**
-by default — add one (e.g. MIT) to let others use it.
+
+No license has been chosen yet, so all rights are reserved by default. Add a `LICENSE` file
+(for example MIT) if you want others to be able to use, copy or modify this project.
 
 ---
 
 <div align="center">
-Dates and times are Philippine time · Built with .NET MAUI + Blazor
+Dates and times are in Philippine time · Built with .NET MAUI, Blazor and ASP.NET Core
 </div>
