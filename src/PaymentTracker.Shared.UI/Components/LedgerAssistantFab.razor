@@ -79,7 +79,7 @@
                     @foreach (var msg in messages)
                     {
                         <div class="pt-assistant-msg @(msg.IsUser ? "user" : "bot")">
-                            <div>@msg.Text</div>
+                            <div class="pt-assistant-msg-text">@msg.Text.Trim()</div>
                             @if (!msg.IsUser && msg.Citations.Count > 0)
                             {
                                 <div class="pt-citation-row">

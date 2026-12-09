@@ -706,21 +706,27 @@ tr.clickable:hover { background: var(--surface); cursor: pointer; }
   gap: 10px;
 }
 .assistant-msg {
-  padding: 10px 12px;
-  border-radius: 14px;
-  font-size: 13.5px;
-  line-height: 1.45;
+  padding: 8px 12px;
+  border-radius: 16px;
+  width: fit-content;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.assistant-msg-text {
   white-space: pre-wrap;
+  word-break: break-word;
 }
 .assistant-msg.user {
   align-self: flex-end;
-  max-width: 85%;
+  max-width: 82%;
+  border-bottom-right-radius: 4px;
   background: var(--primary);
   color: var(--on-primary);
 }
 .assistant-msg.bot {
   align-self: flex-start;
-  max-width: 94%;
+  max-width: 88%;
+  border-bottom-left-radius: 4px;
   background: var(--surface);
   border: 1px solid var(--outline);
   color: var(--on-surface);
@@ -728,8 +734,8 @@ tr.clickable:hover { background: var(--surface); cursor: pointer; }
 .citation-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 5px;
+  margin-top: 6px;
 }
 .citation-chip {
   border: 1px solid var(--accent);

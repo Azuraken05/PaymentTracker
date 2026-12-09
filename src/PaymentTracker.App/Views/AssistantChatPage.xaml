@@ -59,30 +59,56 @@
                 </VerticalStackLayout>
 
                 <!-- Messages -->
-                <VerticalStackLayout Spacing="10" BindableLayout.ItemsSource="{Binding Messages}">
+                <VerticalStackLayout Spacing="8" BindableLayout.ItemsSource="{Binding Messages}">
                     <BindableLayout.ItemTemplate>
                         <DataTemplate x:DataType="vm:AssistantChatMessage">
-                            <Border Style="{DynamicResource LedgerCard}" Padding="14">
-                                <VerticalStackLayout Spacing="8">
-                                    <Label Text="{Binding IsUser, StringFormat='{0}'}" IsVisible="False" />
-                                    <Label Text="{Binding Text}" FontSize="14" />
-                                    <FlexLayout Wrap="Wrap"
-                                                IsVisible="{Binding HasCitations}"
-                                                BindableLayout.ItemsSource="{Binding Citations}">
-                                        <BindableLayout.ItemTemplate>
-                                            <DataTemplate x:DataType="models:AssistantCitation">
-                                                <Border BackgroundColor="#1A047857" Stroke="{DynamicResource AccentColor}" StrokeThickness="1" StrokeShape="RoundRectangle 99" Padding="10,4" Margin="0,4,6,0">
-                                                    <Border.GestureRecognizers>
-                                                        <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:AssistantChatViewModel}}, Path=OpenCitationCommand}"
-                                                                              CommandParameter="{Binding .}" />
-                                                    </Border.GestureRecognizers>
-                                                    <Label Text="{Binding Label}" FontSize="11" TextColor="{DynamicResource AccentColor}" FontFamily="JakartaSemiBold" />
-                                                </Border>
-                                            </DataTemplate>
-                                        </BindableLayout.ItemTemplate>
-                                    </FlexLayout>
-                                </VerticalStackLayout>
-                            </Border>
+                            <Grid>
+                                <!-- User Bubble (compact, right-aligned) -->
+                                <Border IsVisible="{Binding IsUser}"
+                                        HorizontalOptions="End"
+                                        Margin="52,0,0,0"
+                                        Padding="12,9"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 16,16,4,16"
+                                        BackgroundColor="{DynamicResource PrimaryColor}">
+                                    <Label Text="{Binding Text}"
+                                           FontSize="13.5"
+                                           LineHeight="1.25"
+                                           TextColor="{DynamicResource OnPrimaryColor}" />
+                                </Border>
+
+                                <!-- Assistant Bubble (compact, left-aligned) -->
+                                <Border IsVisible="{Binding IsBot}"
+                                        HorizontalOptions="Start"
+                                        Margin="0,0,40,0"
+                                        Padding="12,9"
+                                        StrokeThickness="1"
+                                        Stroke="{DynamicResource OutlineColor}"
+                                        StrokeShape="RoundRectangle 16,16,16,4"
+                                        BackgroundColor="{DynamicResource SurfaceContainerColor}">
+                                    <VerticalStackLayout Spacing="6">
+                                        <Label Text="{Binding Text}"
+                                               FontSize="13.5"
+                                               LineHeight="1.25"
+                                               TextColor="{DynamicResource OnSurfaceColor}" />
+                                        <FlexLayout Wrap="Wrap"
+                                                    IsVisible="{Binding HasCitations}"
+                                                    BindableLayout.ItemsSource="{Binding Citations}">
+                                            <BindableLayout.ItemTemplate>
+                                                <DataTemplate x:DataType="models:AssistantCitation">
+                                                    <Border BackgroundColor="#1A047857" Stroke="{DynamicResource AccentColor}" StrokeThickness="1" StrokeShape="RoundRectangle 99" Padding="9,3" Margin="0,2,5,2">
+                                                        <Border.GestureRecognizers>
+                                                            <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:AssistantChatViewModel}}, Path=OpenCitationCommand}"
+                                                                                  CommandParameter="{Binding .}" />
+                                                        </Border.GestureRecognizers>
+                                                        <Label Text="{Binding Label}" FontSize="11" TextColor="{DynamicResource AccentColor}" FontFamily="JakartaSemiBold" />
+                                                    </Border>
+                                                </DataTemplate>
+                                            </BindableLayout.ItemTemplate>
+                                        </FlexLayout>
+                                    </VerticalStackLayout>
+                                </Border>
+                            </Grid>
                         </DataTemplate>
                     </BindableLayout.ItemTemplate>
                 </VerticalStackLayout>

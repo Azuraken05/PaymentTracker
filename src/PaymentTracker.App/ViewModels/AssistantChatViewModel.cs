@@ -10,7 +10,10 @@ public sealed record AssistantChatMessage(
     bool IsUser,
     string Text,
     IReadOnlyList<AssistantCitation> Citations,
-    bool HasCitations);
+    bool HasCitations)
+{
+    public bool IsBot => !IsUser;
+}
 
 public partial class AssistantChatViewModel : BaseViewModel
 {
@@ -140,7 +143,7 @@ public partial class AssistantChatViewModel : BaseViewModel
         }
 
         QuestionText = string.Empty;
-        Messages.Add(new AssistantChatMessage(true, q, [], false));
+        Messages.Add(new AssistantChatMessage(true, q.Trim(), [], false));
 
         await RunBusyAsync("Asking ledger...", async () =>
         {
@@ -151,7 +154,7 @@ public partial class AssistantChatViewModel : BaseViewModel
                 if (ok && resp is not null)
                 {
                     ApplyQuota(resp.Quota);
-                    Messages.Add(new AssistantChatMessage(false, resp.Answer, resp.Citations, resp.Citations.Count > 0));
+                    Messages.Add(new AssistantChatMessage(false, (resp.Answer ?? string.Empty).Trim(), resp.Citations, resp.Citations.Count > 0));
                 }
                 else
                 {

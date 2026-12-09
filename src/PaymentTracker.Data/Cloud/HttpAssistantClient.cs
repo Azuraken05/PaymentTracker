@@ -314,6 +314,7 @@ public sealed class HttpAssistantClient : IAssistantClient
             var systemPrompt = """
                 You are the QR Payment Tracker Ledger Assistant.
                 Answer concisely using ONLY the grounded room data provided.
+                Use plain text without markdown asterisks or tables.
                 Never invent names, totals, or receipt numbers. Format all currency cleanly in PHP (₱).
                 If there are 0 folders or 0 receipts, clearly say so and suggest creating a folder or recording a payment.
                 """;

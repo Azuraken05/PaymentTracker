@@ -2738,12 +2738,14 @@ async function openRoomSwitcherModal() {
   });
 }
 
-/* ---------- Ledger Assistant (Online-Only RAG FAB) ---------- */
+/* ---------- Ledger Assistant (Grounded RAG FAB) ---------- */
+const isLocalWebHost = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+const storedAssistantSrv = (localStorage.getItem("pt_server_url") || "").trim().replace(/\/$/, "");
 const assistantState = {
   open: false,
   busy: false,
   editingServer: false,
-  serverUrl: (localStorage.getItem("pt_server_url") || "http://localhost:5210").trim(),
+  serverUrl: storedAssistantSrv || (isLocalWebHost ? "http://localhost:5210" : ""),
   quota: null,
   messages: []
 };
@@ -2757,19 +2759,12 @@ const ASSISTANT_STARTERS = [
 
 function updateAssistantFabState() {
   const fab = document.getElementById("assistant-fab");
-  const sheet = document.getElementById("assistant-sheet");
   if (!fab) return;
-  const online = navigator.onLine;
-  const disabled = !online || (assistantState.quota && !assistantState.quota.enabled);
-  fab.classList.toggle("disabled", Boolean(disabled));
-  if (!online) {
-    fab.title = "Ledger Assistant needs an internet connection.";
-    if (sheet && !sheet.classList.contains("hidden")) sheet.classList.add("hidden");
-  } else if (assistantState.quota && !assistantState.quota.enabled) {
-    fab.title = assistantState.quota.disabledReason || "Unavailable";
-  } else {
-    fab.title = "Ask your ledger";
-  }
+  const serverBlocked = Boolean(assistantState.quota && assistantState.quota.serverOnlyBlocked);
+  fab.classList.toggle("disabled", serverBlocked);
+  fab.title = serverBlocked
+    ? (assistantState.quota.disabledReason || "Unavailable")
+    : "Ask your ledger";
 }
 
 async function getAssistantBearerToken() {
@@ -2781,45 +2776,238 @@ async function getAssistantBearerToken() {
 
 async function refreshAssistantQuota() {
   const label = document.getElementById("assistant-quota-label");
-  if (!assistantState.serverUrl) {
-    if (label) label.textContent = `${state.entitlement?.label || "Verified Account"} · Server URL needed`;
-    return;
-  }
-  const token = await getAssistantBearerToken();
-  if (!token || !navigator.onLine) return;
-  try {
-    const r = await fetch(`${assistantState.serverUrl.replace(/\/$/, "")}/assistant/quota?roomId=${encodeURIComponent(state.activeRoomId || "")}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (r.ok) {
-      assistantState.quota = await r.json();
-      if (label && assistantState.quota) {
-        const rem = Math.max(0, (assistantState.quota.limit || 20) - (assistantState.quota.used || 0));
-        label.textContent = `${rem} / ${assistantState.quota.limit} left · ${assistantState.quota.planLabel || "Free"}`;
+  if (assistantState.serverUrl) {
+    const token = await getAssistantBearerToken();
+    if (token && navigator.onLine) {
+      try {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 3500);
+        const r = await fetch(`${assistantState.serverUrl.replace(/\/$/, "")}/assistant/quota?roomId=${encodeURIComponent(state.activeRoomId || "")}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: ctrl.signal
+        });
+        clearTimeout(tid);
+        if (r.ok) {
+          assistantState.quota = await r.json();
+          if (label && assistantState.quota) {
+            const rem = Math.max(0, (assistantState.quota.limit || 20) - (assistantState.quota.used || 0));
+            label.textContent = `${rem} / ${assistantState.quota.limit} left · ${assistantState.quota.planLabel || "Free"}`;
+          }
+          updateAssistantFabState();
+          return;
+        }
+      } catch {
+        // Remote server unreachable -> fall back to built-in grounded ledger assistant
       }
     }
-  } catch {
-    // Keep last state
   }
+  assistantState.quota = null;
+  if (label) label.textContent = `${state.entitlement?.label || "Grounded Assistant"} · Ready`;
   updateAssistantFabState();
+}
+
+function answerLedgerQuestionLocally(rawQuestion) {
+  const q = String(rawQuestion || "").trim();
+  const ql = q.toLowerCase();
+  const room = activeRoom();
+  if (!room) {
+    return {
+      text: "No active room is selected yet. Open Switch Room or create a room first.",
+      citations: []
+    };
+  }
+
+  const roomSecs = state.cash.sections.filter((s) => s.RoomId === room.Id && !s.IsDeleted);
+  const roomPays = state.cash.payments.filter((p) => p.RoomId === room.Id && !p.IsDeleted && Number(p.Status) !== 2);
+  const roomExps = state.cash.expenses.filter((e) => e.RoomId === room.Id && !e.IsDeleted && Number(e.Status) !== 1);
+  const roomDisbs = state.cash.disbursements.filter((d) => d.RoomId === room.Id && !d.IsDeleted && Number(d.Status) !== 1);
+  const roomRoster = state.cash.roster.filter((r) => r.RoomId === room.Id && !r.IsDeleted);
+
+  const gross = roomPays.reduce((s, p) => s + Number(p.Amount || 0), 0);
+  const todayPays = roomPays.filter((p) => isSameLocalDay(p.CreatedAt));
+  const todayGross = todayPays.reduce((s, p) => s + Number(p.Amount || 0), 0);
+  const expTotal = roomExps.reduce((s, e) => s + Number(e.Amount || 0), 0);
+  const disbTotal = roomDisbs.reduce((s, d) => s + Number(d.Amount || 0), 0);
+  const refundTotal = roomDisbs.filter((d) => Number(d.Type) === 1).reduce((s, d) => s + Number(d.Amount || 0), 0);
+  const netBalance = gross - expTotal - disbTotal;
+  const cashOnHand = calcRoomCashOnHand(room.Id);
+
+  const secStats = roomSecs.map((sec) => {
+    const pays = roomPays.filter((p) => p.SectionId === sec.Id);
+    const exps = roomExps.filter((e) => e.SectionId === sec.Id);
+    const roster = roomRoster.filter((r) => r.SectionId === sec.Id);
+    const paidNums = new Set(pays.map((p) => (p.StudentNumber || "").trim().toLowerCase()).filter(Boolean));
+    const paidNames = new Set(pays.map((p) => `${p.FirstName || ""} ${p.LastName || ""}`.trim().toLowerCase()).filter(Boolean));
+    const unpaid = roster.filter((r) => {
+      const sn = (r.StudentNumber || "").trim().toLowerCase();
+      const fn = `${r.FirstName || ""} ${r.LastName || ""}`.trim().toLowerCase();
+      return (!sn || !paidNums.has(sn)) && !paidNames.has(fn);
+    });
+    const partial = pays.filter((p) => Number(p.Status) === 1 && Number(p.RemainingBalance || 0) > 0);
+    return {
+      sec,
+      collected: pays.reduce((s, p) => s + Number(p.Amount || 0), 0),
+      exp: exps.reduce((s, e) => s + Number(e.Amount || 0), 0),
+      receiptCount: pays.length,
+      rosterCount: roster.length,
+      unpaid,
+      partial
+    };
+  });
+  const topCitations = secStats.slice(0, 4).map((x) => ({ label: x.sec.Name, sectionId: x.sec.Id }));
+
+  // 1. Greeting or general help
+  if (/^(hi|hello|hey|yo|good\s+(morning|afternoon|evening)|help|what'?s\s+wrong|test)\b[!?.\s]*$/i.test(ql)) {
+    return {
+      text: `Hi! I'm connected directly to your **${room.Name}** ledger.\n• Gross Collected: **${formatPhp(gross)}** (${roomPays.length} receipt(s))\n• Net Balance: **${formatPhp(netBalance)}**\n• Folders: ${roomSecs.length}\n\nAsk about totals, unpaid students, refunds, expenses, a folder name, or a receipt/student name.`,
+      citations: topCitations
+    };
+  }
+
+  // 2. Direct lookup by Receipt No. or specific Student/Payee name
+  const rcpMatch = q.match(/\bRCP-[A-Z0-9-]+\b/i);
+  if (rcpMatch) {
+    const hit = roomPays.find((p) => (p.ReceiptNo || "").toLowerCase() === rcpMatch[0].toLowerCase());
+    if (hit) {
+      return {
+        text: `Receipt **${hit.ReceiptNo}** (${hit.SectionName || "Folder"}):\n• Payer: ${hit.FirstName} ${hit.LastName}${hit.StudentNumber ? ` (${hit.StudentNumber})` : ""}\n• Amount: **${formatPhp(hit.Amount)}** via ${hit.PaymentMode}\n• Status: ${Number(hit.Status) === 1 ? `Partial (Bal: ${formatPhp(hit.RemainingBalance)})` : "Paid"}\n• Date: ${ticksToDateStr(hit.CreatedAt)}`,
+        citations: hit.SectionId ? [{ label: hit.SectionName || "Open Folder", sectionId: hit.SectionId }] : []
+      };
+    }
+    return { text: `No active receipt matching **${rcpMatch[0].toUpperCase()}** was found in "${room.Name}".`, citations: [] };
+  }
+
+  // 3. Match a specific folder mentioned by name
+  const matchedSec = secStats.find((x) => x.sec.Name && x.sec.Name.length >= 2 && ql.includes(x.sec.Name.toLowerCase()));
+  if (matchedSec) {
+    const s = matchedSec;
+    return {
+      text: `Folder **${s.sec.Name}**:\n• Collected: **${formatPhp(s.collected)}** (${s.receiptCount} receipt(s))\n• Expenses: ${formatPhp(s.exp)}\n• Target Fee: ${formatPhp(s.sec.TargetFeeAmount || 0)}\n• Unpaid Roster: ${s.unpaid.length}${s.partial.length ? ` · Partial: ${s.partial.length}` : ""}`,
+      citations: [{ label: s.sec.Name, sectionId: s.sec.Id }]
+    };
+  }
+
+  // 4. Unpaid / owes / partial balances / roster
+  if (/\b(unpaid|owe|owes|owing|partial|balance|not\s+paid|debt|roster)\b/i.test(ql) && !/\bnet\s+balance|fund\s+balance\b/i.test(ql)) {
+    const unpaidRows = [];
+    const partialRows = [];
+    const cites = [];
+    for (const s of secStats) {
+      if (s.unpaid.length || s.partial.length) cites.push({ label: s.sec.Name, sectionId: s.sec.Id });
+      for (const r of s.unpaid.slice(0, 6)) {
+        unpaidRows.push(`• ${r.FirstName} ${r.LastName}${r.StudentNumber ? ` (${r.StudentNumber})` : ""} — ${s.sec.Name}`);
+      }
+      for (const p of s.partial.slice(0, 6)) {
+        partialRows.push(`• ${p.FirstName} ${p.LastName}: owes **${formatPhp(p.RemainingBalance)}** (${s.sec.Name})`);
+      }
+    }
+    if (!unpaidRows.length && !partialRows.length) {
+      return {
+        text: roomRoster.length
+          ? `Everyone on the roster (${roomRoster.length} student(s)) in **${room.Name}** is paid with no partial balances!`
+          : `No unpaid roster students or partial balances found in **${room.Name}** (${roomSecs.length} folder(s), ${roomPays.length} receipt(s)).`,
+        citations: topCitations
+      };
+    }
+    const parts = [];
+    if (partialRows.length) parts.push(`**Partial Balances (${partialRows.length}):**\n${partialRows.join("\n")}`);
+    if (unpaidRows.length) parts.push(`**Unpaid Roster (${unpaidRows.length}+):**\n${unpaidRows.join("\n")}`);
+    return { text: parts.join("\n\n"), citations: cites.slice(0, 4) };
+  }
+
+  // 5. Refunds & disbursements
+  if (/\b(refund|refunds|disburse|disbursement|disbursements|release|released|releases|payout)\b/i.test(ql)) {
+    if (!roomDisbs.length) {
+      return { text: `There are no refunds or cash releases recorded in **${room.Name}** yet (**${formatPhp(0)}**).`, citations: topCitations };
+    }
+    const recent = roomDisbs.slice().sort((a, b) => Number(b.CreatedAt) - Number(a.CreatedAt)).slice(0, 6)
+      .map((d) => `• ${Number(d.Type) === 1 ? "Refund" : "Release"} to ${d.PayeeName}: **${formatPhp(d.Amount)}** (${d.Reason || "—"})`);
+    return {
+      text: `**Disbursements & Refunds (${room.Name}):**\n• Total Released: **${formatPhp(disbTotal)}** (${roomDisbs.length} record(s))\n• Refunds Subset: **${formatPhp(refundTotal)}**\n\n${recent.join("\n")}`,
+      citations: topCitations
+    };
+  }
+
+  // 6. Expenses
+  if (/\b(expense|expenses|spent|spending|cost|costs)\b/i.test(ql)) {
+    if (!roomExps.length) {
+      return { text: `No expenses have been recorded in **${room.Name}** yet (**${formatPhp(0)}**).`, citations: topCitations };
+    }
+    const recent = roomExps.slice().sort((a, b) => Number(b.CreatedAt) - Number(a.CreatedAt)).slice(0, 6)
+      .map((e) => `• ${e.Title || e.Category}: **${formatPhp(e.Amount)}** (${e.SectionName || "General"})`);
+    return {
+      text: `**Expenses (${room.Name}):** **${formatPhp(expTotal)}** across ${roomExps.length} item(s)\n\n${recent.join("\n")}`,
+      citations: topCitations
+    };
+  }
+
+  // 7. Top categories / purposes / payment modes
+  if (/\b(top|category|categories|purpose|purposes|mode|modes|gcash|maya|gotyme|bank|cash\s+vs)\b/i.test(ql)) {
+    if (!roomPays.length) {
+      return { text: `No payments recorded in **${room.Name}** yet to break down by category or mode.`, citations: topCitations };
+    }
+    const byPurpose = new Map();
+    const byMode = new Map();
+    for (const p of roomPays) {
+      const k = (p.Purpose || "General").trim();
+      byPurpose.set(k, (byPurpose.get(k) || 0) + Number(p.Amount || 0));
+      const m = (p.PaymentMode || "Cash").trim();
+      byMode.set(m, (byMode.get(m) || 0) + Number(p.Amount || 0));
+    }
+    const topP = [...byPurpose.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([k, v]) => `• ${k}: **${formatPhp(v)}**`);
+    const topM = [...byMode.entries()].sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `• ${k}: **${formatPhp(v)}**`);
+    return {
+      text: `**Top Categories (${room.Name}):**\n${topP.join("\n")}\n\n**By Payment Mode:**\n${topM.join("\n")}`,
+      citations: topCitations
+    };
+  }
+
+  // 8. Folders overview
+  if (/\b(folder|folders|section|sections)\b/i.test(ql)) {
+    if (!secStats.length) {
+      return { text: `No collection folders have been created in **${room.Name}** yet. Click **New Folder** on Home or Ledger to create one.`, citations: [] };
+    }
+    const lines = secStats.slice(0, 8).map((s) =>
+      `• **${s.sec.Name}**: ${formatPhp(s.collected)} (${s.receiptCount} receipt(s)${s.unpaid.length ? `, ${s.unpaid.length} unpaid` : ""})`
+    );
+    return {
+      text: `**Folders in ${room.Name} (${secStats.length}):**\n${lines.join("\n")}`,
+      citations: topCitations
+    };
+  }
+
+  // 9. Totals / collections / general fallback summary
+  const baseSummary = `**${room.Name} Summary:**\n• Gross Collected: **${formatPhp(gross)}** (${roomPays.length} receipt(s); today: ${formatPhp(todayGross)} / ${todayPays.length})\n• Expenses: ${formatPhp(expTotal)} · Releases: ${formatPhp(disbTotal)}\n• Net Fund Balance: **${formatPhp(netBalance)}**\n• Cash on Hand: ${formatPhp(cashOnHand)}\n• Active Folders: ${roomSecs.length}`;
+  if (secStats.length > 0 && /\b(collect|collected|total|gross|net|balance|today|how\s+much|summary)\b/i.test(ql)) {
+    const folderLines = secStats.slice(0, 4).map((s) => `• ${s.sec.Name}: **${formatPhp(s.collected)}** (${s.receiptCount} receipts)`);
+    return {
+      text: `${baseSummary}\n\n**By Folder:**\n${folderLines.join("\n")}`,
+      citations: topCitations
+    };
+  }
+  return { text: baseSummary, citations: topCitations };
+}
+
+function formatAssistantText(raw) {
+  return esc(String(raw ?? "").trim())
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^\*])\*([^\*\n]+?)\*/g, "$1<em>$2</em>");
 }
 
 function renderAssistantBody() {
   const body = document.getElementById("assistant-body");
   if (!body) return;
-  if (!navigator.onLine) {
-    body.innerHTML = `<div class="error-banner">Ledger Assistant needs an internet connection.</div>`;
-    return;
-  }
-  if (!assistantState.serverUrl || assistantState.editingServer) {
+  if (assistantState.editingServer) {
     body.innerHTML = `
       <div class="card stack" style="padding:12px;gap:8px;">
-        <strong class="small">Connect Ledger Server (RAG API)</strong>
-        <div class="small muted">To keep Groq &amp; Gemini API keys strictly server-side, enter your running PaymentTracker.Server URL (e.g. <code>http://localhost:5210</code>):</div>
-        <input id="assistant-srv-input" class="input-box" style="min-height:38px;padding:6px 10px;" placeholder="http://localhost:5210" value="${esc(assistantState.serverUrl)}" />
+        <strong class="small">Custom Ledger Server (Optional)</strong>
+        <div class="small muted">Leave blank to use the built-in Grounded Ledger Assistant, or enter a running PaymentTracker.Server URL for cloud LLM responses:</div>
+        <input id="assistant-srv-input" class="input-box" style="min-height:38px;padding:6px 10px;" placeholder="http://localhost:5210 (optional)" value="${esc(assistantState.serverUrl)}" />
         <div style="display:flex;gap:8px;">
-          <button type="button" class="btn btn-accent btn-sm" id="assistant-srv-save">Save Server URL</button>
-          ${assistantState.serverUrl ? `<button type="button" class="btn btn-secondary btn-sm" id="assistant-srv-cancel">Cancel</button>` : ""}
+          <button type="button" class="btn btn-accent btn-sm" id="assistant-srv-save">Save</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="assistant-srv-cancel">Cancel</button>
         </div>
       </div>`;
     document.getElementById("assistant-srv-save")?.addEventListener("click", async () => {
@@ -2838,7 +3026,7 @@ function renderAssistantBody() {
   }
 
   let html = "";
-  if (assistantState.quota && !assistantState.quota.consentAccepted) {
+  if (assistantState.serverUrl && assistantState.quota && !assistantState.quota.consentAccepted) {
     html += `
       <div class="card stack" style="padding:12px;gap:8px;">
         <strong class="small">Privacy &amp; AI Disclosure</strong>
@@ -2852,11 +3040,12 @@ function renderAssistantBody() {
         `<button type="button" class="btn btn-secondary btn-sm assistant-starter" data-q="${esc(q)}" style="justify-content:flex-start;text-align:left;height:auto;padding:8px 10px;">${esc(q)}</button>`
       ).join("");
     }
-    html += assistantState.messages.map((m) => `
-      <div class="assistant-msg ${m.isUser ? "user" : "bot"}">
-        <div>${esc(m.text)}</div>
-        ${m.citations?.length ? `<div class="citation-row">${m.citations.map((c) => `<button type="button" class="citation-chip" data-sec="${esc(c.sectionId || "")}">${esc(c.label)}</button>`).join("")}</div>` : ""}
-      </div>`).join("");
+    html += assistantState.messages.map((m) => {
+      const citationsHtml = m.citations?.length
+        ? `<div class="citation-row">${m.citations.map((c) => `<button type="button" class="citation-chip" data-sec="${esc(c.sectionId || "")}">${esc(c.label)}</button>`).join("")}</div>`
+        : "";
+      return `<div class="assistant-msg ${m.isUser ? "user" : "bot"}"><div class="assistant-msg-text">${formatAssistantText(m.text)}</div>${citationsHtml}</div>`;
+    }).join("");
   }
   body.innerHTML = html;
   body.scrollTop = body.scrollHeight;
@@ -2864,52 +3053,63 @@ function renderAssistantBody() {
   document.getElementById("assistant-accept-consent")?.addEventListener("click", async () => {
     const token = await getAssistantBearerToken();
     if (!token) return;
-    await fetch(`${assistantState.serverUrl}/assistant/consent`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    await fetch(`${assistantState.serverUrl}/assistant/consent`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
     await refreshAssistantQuota();
     renderAssistantBody();
   });
   body.querySelectorAll(".assistant-starter").forEach((b) => b.addEventListener("click", () => askAssistant(b.dataset.q)));
   body.querySelectorAll(".citation-chip").forEach((b) => b.addEventListener("click", () => {
+    assistantState.open = false;
+    document.getElementById("assistant-sheet")?.classList.add("hidden");
     if (b.dataset.sec) {
-      state.activeSectionId = b.dataset.sec;
-      goNav("folder");
+      goNav("ledger", b.dataset.sec);
     } else {
-      goNav("ledger");
+      goNav("ledger", null);
     }
   }));
 }
 
 async function askAssistant(question) {
   if (!question || assistantState.busy) return;
-  if (!navigator.onLine) {
-    renderAssistantBody();
-    return;
-  }
   assistantState.messages.push({ isUser: true, text: question, citations: [] });
   assistantState.busy = true;
   renderAssistantBody();
 
   try {
-    const token = await getAssistantBearerToken();
-    if (!token) {
-      assistantState.messages.push({ isUser: false, text: "Sign in with a verified account to use Ledger Assistant.", citations: [] });
-      return;
+    if (assistantState.serverUrl && navigator.onLine) {
+      const token = await getAssistantBearerToken();
+      if (token) {
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 6000);
+          const resp = await fetch(`${assistantState.serverUrl}/assistant/ask`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ question, roomId: state.activeRoomId || null, crossRoom: false }),
+            signal: ctrl.signal
+          });
+          clearTimeout(tid);
+          const data = await resp.json().catch(() => ({}));
+          if (resp.ok) {
+            if (data.quota) assistantState.quota = data.quota;
+            assistantState.messages.push({ isUser: false, text: data.answer || "No response.", citations: data.citations || [] });
+            await refreshAssistantQuota();
+            return;
+          }
+          if (resp.status === 429 || resp.status === 403) {
+            assistantState.messages.push({ isUser: false, text: data.message || `Error (${resp.status})`, citations: [] });
+            return;
+          }
+        } catch {
+          // Server unreachable -> transparently fall back to built-in grounded assistant
+        }
+      }
     }
-    const resp = await fetch(`${assistantState.serverUrl}/assistant/ask`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ question, roomId: state.activeRoomId || null, crossRoom: false })
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (resp.ok) {
-      if (data.quota) assistantState.quota = data.quota;
-      assistantState.messages.push({ isUser: false, text: data.answer || "No response.", citations: data.citations || [] });
-      await refreshAssistantQuota();
-    } else {
-      assistantState.messages.push({ isUser: false, text: data.message || `Error (${resp.status})`, citations: [] });
-    }
-  } catch {
-    assistantState.messages.push({ isUser: false, text: "Could not reach Ledger Server. Check your Server URL or connection.", citations: [] });
+
+    const local = answerLedgerQuestionLocally(question);
+    assistantState.messages.push({ isUser: false, text: local.text, citations: local.citations });
+    const label = document.getElementById("assistant-quota-label");
+    if (label) label.textContent = "Grounded Assistant · Active";
   } finally {
     assistantState.busy = false;
     renderAssistantBody();
@@ -2917,10 +3117,6 @@ async function askAssistant(question) {
 }
 
 document.getElementById("assistant-fab")?.addEventListener("click", async () => {
-  if (!navigator.onLine) {
-    alert("Ledger Assistant needs an internet connection.");
-    return;
-  }
   const sheet = document.getElementById("assistant-sheet");
   if (!sheet) return;
   assistantState.open = sheet.classList.contains("hidden");
