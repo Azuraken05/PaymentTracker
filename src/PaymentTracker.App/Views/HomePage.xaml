@@ -149,7 +149,7 @@
                         </Border.GestureRecognizers>
                         <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
                             <Label Text="{x:Static design:Icons.FactCheck}" Style="{DynamicResource IconLabel}" TextColor="{DynamicResource AccentColor}" />
-                            <Label Text="CRUD Tracker" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
+                            <Label Text="Audit Log" FontSize="12" FontFamily="JakartaSemiBold" HorizontalTextAlignment="Center" />
                         </VerticalStackLayout>
                     </Border>
                 </Grid>

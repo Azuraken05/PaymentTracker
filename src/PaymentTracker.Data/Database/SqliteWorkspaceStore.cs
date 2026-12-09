@@ -6,6 +6,7 @@ namespace PaymentTracker.Data.Database;
 
 public sealed class SqliteWorkspaceStore : ILocalWorkspaceStore, IDisposable
 {
+    private static int _sqliteInitialized;
     private readonly string _dbPath;
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private SQLiteAsyncConnection? _conn;
@@ -14,6 +15,21 @@ public sealed class SqliteWorkspaceStore : ILocalWorkspaceStore, IDisposable
     public SqliteWorkspaceStore(string dbPath)
     {
         _dbPath = dbPath;
+    }
+
+    private static void EnsureSqliteInitialized()
+    {
+        if (Interlocked.Exchange(ref _sqliteInitialized, 1) == 0)
+        {
+            try
+            {
+                SQLitePCL.Batteries_V2.Init();
+            }
+            catch
+            {
+                // Platform may have already initialized SQLitePCL provider
+            }
+        }
     }
 
     private async Task<SQLiteAsyncConnection> GetDbAsync()
@@ -34,6 +50,7 @@ public sealed class SqliteWorkspaceStore : ILocalWorkspaceStore, IDisposable
                     Directory.CreateDirectory(dir);
                 }
 
+                EnsureSqliteInitialized();
                 using (var syncConn = new SQLiteConnection(_dbPath))
                 {
                     syncConn.ExecuteScalar<string>("PRAGMA journal_mode = WAL;");

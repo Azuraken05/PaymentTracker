@@ -2,12 +2,26 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
-             xmlns:models="clr-namespace:PaymentTracker.Core.Models;assembly=PaymentTracker.Core"
              xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
              x:Class="PaymentTracker.App.Views.RoomSwitcherPage"
+             x:DataType="vm:RoomSwitcherViewModel"
              Title="Switch Room">
     <ScrollView>
         <VerticalStackLayout Padding="16" Spacing="14" MaximumWidthRequest="720" HorizontalOptions="Center">
+
+            <!-- Currently Active Room Banner -->
+            <Border Style="{DynamicResource HeroCard}" Padding="16">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <VerticalStackLayout Spacing="3">
+                        <Label Text="CURRENTLY ACTIVE ROOM" FontSize="11" FontFamily="JakartaBold" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.78" />
+                        <Label Text="{Binding CurrentRoomName}" FontFamily="JakartaBold" FontSize="18" TextColor="{DynamicResource OnHeroSurfaceColor}" />
+                        <Label Text="{Binding CurrentRoomKey}" Style="{DynamicResource MonoLabel}" FontSize="12" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.88" />
+                    </VerticalStackLayout>
+                    <Border Grid.Column="1" BackgroundColor="{DynamicResource AccentColor}" StrokeThickness="0" StrokeShape="RoundRectangle 99" Padding="10,4" VerticalOptions="Center">
+                        <Label Text="Active" FontSize="11" FontFamily="JakartaBold" TextColor="{DynamicResource OnAccentColor}" />
+                    </Border>
+                </Grid>
+            </Border>
 
             <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
                 <Button Text="Create Room" Style="{DynamicResource PrimaryButton}" Command="{Binding CreateRoomCommand}" />
@@ -21,18 +35,21 @@
                     <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
                 </CollectionView.ItemsLayout>
                 <CollectionView.ItemTemplate>
-                    <DataTemplate x:DataType="models:Room">
+                    <DataTemplate x:DataType="vm:RoomSwitchItem">
                         <Border Style="{DynamicResource LedgerCard}" Padding="14">
                             <Border.GestureRecognizers>
                                 <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:RoomSwitcherViewModel}}, Path=SelectRoomCommand}"
                                                       CommandParameter="{Binding .}" />
                             </Border.GestureRecognizers>
-                            <Grid ColumnDefinitions="*,Auto">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                 <VerticalStackLayout Spacing="2">
-                                    <Label Text="{Binding Name}" FontFamily="JakartaBold" FontSize="16" />
-                                    <Label Text="{Binding RoomKey, StringFormat='Key: {0}'}" Style="{DynamicResource MonoLabel}" FontSize="12" TextColor="{DynamicResource OnSurfaceMutedColor}" />
+                                    <Label Text="{Binding Room.Name}" FontFamily="JakartaBold" FontSize="16" />
+                                    <Label Text="{Binding Room.RoomKey, StringFormat='Key: {0}'}" Style="{DynamicResource MonoLabel}" FontSize="12" TextColor="{DynamicResource OnSurfaceMutedColor}" />
                                 </VerticalStackLayout>
-                                <Label Grid.Column="1" Text="{x:Static design:Icons.ChevronRight}" Style="{DynamicResource IconLabel}" />
+                                <Border Grid.Column="1" IsVisible="{Binding IsActive}" BackgroundColor="{DynamicResource AccentColor}" StrokeThickness="0" StrokeShape="RoundRectangle 99" Padding="10,4" VerticalOptions="Center">
+                                    <Label Text="Active" FontSize="11" FontFamily="JakartaBold" TextColor="{DynamicResource OnAccentColor}" />
+                                </Border>
+                                <Label Grid.Column="2" Text="{x:Static design:Icons.ChevronRight}" Style="{DynamicResource IconLabel}" VerticalOptions="Center" />
                             </Grid>
                         </Border>
                     </DataTemplate>
@@ -47,18 +64,21 @@
                         <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
                     </CollectionView.ItemsLayout>
                     <CollectionView.ItemTemplate>
-                        <DataTemplate x:DataType="models:Room">
+                        <DataTemplate x:DataType="vm:RoomSwitchItem">
                             <Border Style="{DynamicResource LedgerCard}" Padding="14" Opacity="0.85">
                                 <Border.GestureRecognizers>
                                     <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:RoomSwitcherViewModel}}, Path=SelectRoomCommand}"
                                                           CommandParameter="{Binding .}" />
                                 </Border.GestureRecognizers>
-                                <Grid ColumnDefinitions="*,Auto">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                     <VerticalStackLayout Spacing="2">
-                                        <Label Text="{Binding Name}" FontFamily="JakartaSemiBold" />
+                                        <Label Text="{Binding Room.Name}" FontFamily="JakartaSemiBold" />
                                         <Label Text="Archived (Read-Only)" FontSize="12" TextColor="{DynamicResource WarningColor}" />
                                     </VerticalStackLayout>
-                                    <Label Grid.Column="1" Text="{x:Static design:Icons.Archive}" Style="{DynamicResource IconLabel}" />
+                                    <Border Grid.Column="1" IsVisible="{Binding IsActive}" BackgroundColor="{DynamicResource AccentColor}" StrokeThickness="0" StrokeShape="RoundRectangle 99" Padding="10,4" VerticalOptions="Center">
+                                        <Label Text="Active" FontSize="11" FontFamily="JakartaBold" TextColor="{DynamicResource OnAccentColor}" />
+                                    </Border>
+                                    <Label Grid.Column="2" Text="{x:Static design:Icons.Archive}" Style="{DynamicResource IconLabel}" VerticalOptions="Center" />
                                 </Grid>
                             </Border>
                         </DataTemplate>

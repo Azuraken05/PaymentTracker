@@ -144,23 +144,31 @@ public partial class AssistantChatViewModel : BaseViewModel
 
         await RunBusyAsync("Asking ledger...", async () =>
         {
-            var req = new AssistantAskRequest(q, _session.Current.ActiveRoomId, _session.Current.ActiveOrgId, false);
-            var (ok, resp, code, err) = await _assistant.AskAsync(req);
-            if (ok && resp is not null)
+            try
             {
-                ApplyQuota(resp.Quota);
-                Messages.Add(new AssistantChatMessage(false, resp.Answer, resp.Citations, resp.Citations.Count > 0));
-            }
-            else
-            {
-                if (code == 429)
+                var req = new AssistantAskRequest(q, _session.Current.ActiveRoomId, _session.Current.ActiveOrgId, false);
+                var (ok, resp, code, err) = await _assistant.AskAsync(req);
+                if (ok && resp is not null)
                 {
-                    ShowUpgradeCta = true;
-                    CanAsk = false;
+                    ApplyQuota(resp.Quota);
+                    Messages.Add(new AssistantChatMessage(false, resp.Answer, resp.Citations, resp.Citations.Count > 0));
                 }
-                DisabledReason = err ?? "Could not answer your question right now.";
-                HasDisabledReason = true;
-                Messages.Add(new AssistantChatMessage(false, DisabledReason, [], false));
+                else
+                {
+                    if (code == 429)
+                    {
+                        ShowUpgradeCta = true;
+                        CanAsk = false;
+                    }
+                    DisabledReason = err ?? "Could not answer your question right now.";
+                    HasDisabledReason = true;
+                    Messages.Add(new AssistantChatMessage(false, DisabledReason, [], false));
+                }
+            }
+            catch (Exception ex)
+            {
+                var msg = $"Could not reach Ledger Assistant ({ex.Message}).";
+                Messages.Add(new AssistantChatMessage(false, msg, [], false));
             }
         });
     }

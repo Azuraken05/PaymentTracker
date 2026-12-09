@@ -154,6 +154,7 @@ public static class MauiProgram
         builder.Services.AddTransient<PaywallViewModel>();
         builder.Services.AddTransient<AppLockViewModel>();
         builder.Services.AddTransient<AssistantChatViewModel>();
+        builder.Services.AddTransient<StudentViewViewModel>();
 
         // Pages
         builder.Services.AddTransient<WelcomePage>();
@@ -183,6 +184,7 @@ public static class MauiProgram
         builder.Services.AddTransient<PaywallPage>();
         builder.Services.AddTransient<AppLockPage>();
         builder.Services.AddTransient<AssistantChatPage>();
+        builder.Services.AddTransient<StudentViewPage>();
 
         return builder.Build();
     }

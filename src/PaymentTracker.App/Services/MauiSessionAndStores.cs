@@ -15,7 +15,7 @@ public sealed class MauiSecretStore : ISecretStore
         _cache[key] = value;
         try
         {
-            await SecureStorage.Default.SetAsync(key, value);
+            await SecureStorage.Default.SetAsync(key, value).ConfigureAwait(false);
         }
         catch
         {
@@ -33,7 +33,7 @@ public sealed class MauiSecretStore : ISecretStore
 
         try
         {
-            var val = await SecureStorage.Default.GetAsync(key);
+            var val = await SecureStorage.Default.GetAsync(key).ConfigureAwait(false);
             if (!string.IsNullOrEmpty(val))
             {
                 _cache[key] = val;
@@ -123,7 +123,7 @@ public sealed class MauiSessionService : ISessionService
         // Hard rule: never restore legacy pre-rev2 guest sessions as authenticated.
         var hasToken = Preferences.Default.ContainsKey(KeyHasAccessToken)
             ? Preferences.Default.Get(KeyHasAccessToken, false)
-            : !string.IsNullOrWhiteSpace(await _secrets.GetAsync(KeyAccessToken));
+            : !string.IsNullOrWhiteSpace(await _secrets.GetAsync(KeyAccessToken).ConfigureAwait(false));
         var isAuth = hasToken && !string.IsNullOrWhiteSpace(uid) && !uid.StartsWith("guest-", StringComparison.Ordinal);
 
         var conn = Connectivity.Current.NetworkAccess == NetworkAccess.Internet

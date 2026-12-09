@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PaymentTracker.App.Controls"
+             xmlns:vm="clr-namespace:PaymentTracker.App.ViewModels"
+             xmlns:models="clr-namespace:PaymentTracker.Core.Models;assembly=PaymentTracker.Core"
+             xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
+             xmlns:design="clr-namespace:PaymentTracker.Core.Design;assembly=PaymentTracker.Core"
+             x:Class="PaymentTracker.App.Views.StudentViewPage"
+             x:DataType="vm:StudentViewViewModel"
+             Title="Student View">
+    <ContentPage.Resources>
+        <conv:UtcTicksToDateTimeConverter x:Key="TicksToDate" />
+    </ContentPage.Resources>
+    <Grid RowDefinitions="Auto,*">
+        <VerticalStackLayout Padding="16,12,16,8" Spacing="10">
+            <Label Text="Student Self-View" Style="{DynamicResource PageTitleLabel}" />
+            <Label Text="{Binding StatusHint}" Style="{DynamicResource MutedLabel}" />
+
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Border Style="{DynamicResource InputFieldBorder}" Padding="8,0">
+                    <Entry Placeholder="Student No. or Full Name" Text="{Binding LookupQuery}" ReturnType="Search" />
+                </Border>
+                <Button Grid.Column="1" Text="Find" Style="{DynamicResource PrimaryButton}" HeightRequest="48" Padding="18,0" Command="{Binding SearchCommand}" />
+            </Grid>
+        </VerticalStackLayout>
+
+        <Grid Grid.Row="1" Margin="16,0,16,16">
+            <Border Style="{DynamicResource LedgerCard}" VerticalOptions="Start" IsVisible="{Binding HasNoMatches}">
+                <Label Text="No matching receipts found in the active room yet. Enter your Student No. or full name above and tap Find."
+                       Style="{DynamicResource MutedLabel}" />
+            </Border>
+
+            <CollectionView ItemsSource="{Binding MatchingPayments}" SelectionMode="None">
+                <CollectionView.ItemsLayout>
+                    <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                </CollectionView.ItemsLayout>
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="models:Payment">
+                        <Border Style="{DynamicResource LedgerCard}" Padding="14">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Command="{Binding Source={RelativeSource AncestorType={x:Type vm:StudentViewViewModel}}, Path=OpenReceiptCommand}"
+                                                      CommandParameter="{Binding .}" />
+                            </Border.GestureRecognizers>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <VerticalStackLayout Spacing="3">
+                                    <Label Text="{Binding ReceiptNo}" FontFamily="JetBrainsMonoBold" FontSize="14" TextColor="{DynamicResource AccentColor}" />
+                                    <Label FontSize="13" FontFamily="JakartaSemiBold">
+                                        <Label.FormattedText>
+                                            <FormattedString>
+                                                <Span Text="{Binding FullName}" />
+                                                <Span Text=" · " />
+                                                <Span Text="{Binding SectionName}" />
+                                            </FormattedString>
+                                        </Label.FormattedText>
+                                    </Label>
+                                    <Label Text="{Binding CreatedAt, Converter={StaticResource TicksToDate}}" FontSize="11" Style="{DynamicResource MutedLabel}" />
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Column="1" HorizontalOptions="End" VerticalOptions="Center" Spacing="4">
+                                    <Label Text="{Binding Amount, StringFormat='₱{0:N2}'}" FontFamily="JetBrainsMonoBold" FontSize="15" HorizontalTextAlignment="End" />
+                                    <Border Style="{DynamicResource ChipBorder}" Padding="8,2" HorizontalOptions="End">
+                                        <Label Text="{Binding Status}" FontSize="11" FontFamily="JakartaSemiBold" />
+                                    </Border>
+                                </VerticalStackLayout>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+        </Grid>
+
+        <controls:AssistantFabView Grid.RowSpan="2" />
+    </Grid>
+</ContentPage>

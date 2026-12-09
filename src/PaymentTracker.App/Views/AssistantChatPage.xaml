@@ -14,7 +14,7 @@
             <Grid ColumnDefinitions="*,Auto">
                 <VerticalStackLayout Spacing="2">
                     <Label Text="Ledger Assistant" FontFamily="JakartaBold" FontSize="17" TextColor="{DynamicResource OnHeroSurfaceColor}" />
-                    <Label Text="Grounded RAG answers with exact server numbers" FontSize="12" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.82" />
+                    <Label Text="Grounded RAG answers with exact ledger numbers" FontSize="12" TextColor="{DynamicResource OnHeroSurfaceColor}" Opacity="0.82" />
                 </VerticalStackLayout>
                 <Border Grid.Column="1" BackgroundColor="#26FFFFFF" StrokeThickness="0" StrokeShape="RoundRectangle 99" Padding="10,4" VerticalOptions="Center">
                     <Label Text="{Binding QuotaBadgeText}" FontSize="11" TextColor="{DynamicResource OnHeroSurfaceColor}" />

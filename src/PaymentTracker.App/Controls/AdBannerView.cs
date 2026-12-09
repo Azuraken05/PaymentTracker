@@ -54,18 +54,27 @@ public sealed class AdBannerView : ContentView
             return;
         }
 
-        if (Content is null)
+        try
         {
-            var ad = new MTAdView
+            if (Content is null)
             {
-                AdsId = AdUnitId,
-                IsVisible = true,
-                HorizontalOptions = LayoutOptions.Fill
-            };
-            Content = ad;
+                var ad = new MTAdView
+                {
+                    AdsId = AdUnitId,
+                    IsVisible = true,
+                    HorizontalOptions = LayoutOptions.Fill
+                };
+                Content = ad;
+            }
+            IsVisible = true;
+            HeightRequest = 60;
         }
-        IsVisible = true;
-        HeightRequest = 60;
+        catch
+        {
+            Content = null;
+            IsVisible = false;
+            HeightRequest = 0;
+        }
 #else
         Content = null;
         IsVisible = false;

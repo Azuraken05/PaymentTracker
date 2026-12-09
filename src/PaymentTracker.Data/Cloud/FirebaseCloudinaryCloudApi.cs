@@ -1,7 +1,9 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using PaymentTracker.Core.Enums;
 using PaymentTracker.Core.Models;
 using PaymentTracker.Core.Services;
@@ -10,12 +12,17 @@ namespace PaymentTracker.Data.Cloud;
 
 /// <summary>
 /// Cloud adapter backed by Firebase Auth REST API + Cloudinary Unsigned Upload preset,
-/// while keeping the ledger database local in on-device SQLite until online DB sync is enabled.
+/// plus Firestore workspace sync in userWorkspaces/{uid}/items.
 /// </summary>
 public sealed class FirebaseCloudinaryCloudApi : ICloudApi
 {
     private const string IdentityBaseUrl = "https://identitytoolkit.googleapis.com/v1/";
     private const string SecureTokenUrl = "https://securetoken.googleapis.com/v1/token";
+    private static readonly JsonSerializerOptions WorkspaceJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        NumberHandling = JsonNumberHandling.AllowReadingFromString
+    };
 
     private readonly HttpClient _http;
     private readonly ISessionService _session;
@@ -326,7 +333,17 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
                     continue;
                 var json = ReadStringField(fields, "payloadJson");
                 if (string.IsNullOrWhiteSpace(json)) continue;
-                var room = JsonSerializer.Deserialize<Room>(json);
+
+                Room? room;
+                try
+                {
+                    room = JsonSerializer.Deserialize<Room>(json, WorkspaceJsonOptions);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Room deserialize skipped: {ex.Message}");
+                    continue;
+                }
                 if (room is null || room.IsDeleted) continue;
 
                 var secret = ReadStringField(fields, "signingSecret") ?? string.Empty;
@@ -346,9 +363,9 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
                 result.Add((room, member, secret));
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Offline or Firestore unavailable
+            System.Diagnostics.Debug.WriteLine($"GetRoomsAsync error: {ex}");
         }
         return result;
     }
@@ -489,32 +506,39 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
                     var json = ReadStringField(fields, "payloadJson");
                     if (string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(json)) continue;
 
-                    switch (type)
+                    try
                     {
-                        case "Room":
-                            if (JsonSerializer.Deserialize<Room>(json) is { } r) rooms.Add(r);
-                            break;
-                        case "Section":
-                            if (JsonSerializer.Deserialize<Section>(json) is { } s) sections.Add(s);
-                            break;
-                        case "Payment":
-                            if (JsonSerializer.Deserialize<Payment>(json) is { } p) payments.Add(p);
-                            break;
-                        case "Expense":
-                            if (JsonSerializer.Deserialize<Expense>(json) is { } ex) expenses.Add(ex);
-                            break;
-                        case "RosterStudent":
-                            if (JsonSerializer.Deserialize<RosterStudent>(json) is { } rs) roster.Add(rs);
-                            break;
-                        case "CashTurnover":
-                            if (JsonSerializer.Deserialize<CashTurnover>(json) is { } trn) turnovers.Add(trn);
-                            break;
-                        case "AuditLog":
-                            if (JsonSerializer.Deserialize<AuditLog>(json) is { } aud) audits.Add(aud);
-                            break;
-                        case "Disbursement":
-                            if (JsonSerializer.Deserialize<Disbursement>(json) is { } d) disbursements.Add(d);
-                            break;
+                        switch (type)
+                        {
+                            case "Room":
+                                if (JsonSerializer.Deserialize<Room>(json, WorkspaceJsonOptions) is { } r) rooms.Add(r);
+                                break;
+                            case "Section":
+                                if (JsonSerializer.Deserialize<Section>(json, WorkspaceJsonOptions) is { } s) sections.Add(s);
+                                break;
+                            case "Payment":
+                                if (JsonSerializer.Deserialize<Payment>(json, WorkspaceJsonOptions) is { } p) payments.Add(p);
+                                break;
+                            case "Expense":
+                                if (JsonSerializer.Deserialize<Expense>(json, WorkspaceJsonOptions) is { } ex) expenses.Add(ex);
+                                break;
+                            case "RosterStudent":
+                                if (JsonSerializer.Deserialize<RosterStudent>(json, WorkspaceJsonOptions) is { } rs) roster.Add(rs);
+                                break;
+                            case "CashTurnover":
+                                if (JsonSerializer.Deserialize<CashTurnover>(json, WorkspaceJsonOptions) is { } trn) turnovers.Add(trn);
+                                break;
+                            case "AuditLog":
+                                if (JsonSerializer.Deserialize<AuditLog>(json, WorkspaceJsonOptions) is { } aud) audits.Add(aud);
+                                break;
+                            case "Disbursement":
+                                if (JsonSerializer.Deserialize<Disbursement>(json, WorkspaceJsonOptions) is { } d) disbursements.Add(d);
+                                break;
+                        }
+                    }
+                    catch (Exception parseEx)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Workspace item parse skipped ({type}): {parseEx.Message}");
                     }
                 }
             }
@@ -542,17 +566,53 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
     {
         var list = new List<JsonNode>();
         if (string.IsNullOrWhiteSpace(_options.FirebaseProjectId)) return list;
-        var url = $"https://firestore.googleapis.com/v1/projects/{_options.FirebaseProjectId}/databases/(default)/documents/userWorkspaces/{Uri.EscapeDataString(uid)}/items?pageSize=300";
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var resp = await _http.SendAsync(req, ct);
-        if (!resp.IsSuccessStatusCode) return list;
-        var root = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct));
-        if (root?["documents"] is JsonArray docs)
+
+        var activeToken = token;
+        string? pageToken = null;
+        var retriedAuth = false;
+
+        while (true)
         {
-            foreach (var d in docs)
+            var url = $"https://firestore.googleapis.com/v1/projects/{_options.FirebaseProjectId}/databases/(default)/documents/userWorkspaces/{Uri.EscapeDataString(uid)}/items?pageSize=300";
+            if (!string.IsNullOrWhiteSpace(pageToken))
             {
-                if (d?["fields"] is { } fields) list.Add(fields);
+                url += $"&pageToken={Uri.EscapeDataString(pageToken)}";
+            }
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", activeToken);
+            using var resp = await _http.SendAsync(req, ct);
+
+            if (resp.StatusCode == HttpStatusCode.Unauthorized && !retriedAuth)
+            {
+                retriedAuth = true;
+                var refreshed = await TryRefreshIdTokenAsync(ct);
+                if (!string.IsNullOrWhiteSpace(refreshed))
+                {
+                    activeToken = refreshed;
+                    continue;
+                }
+            }
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                System.Diagnostics.Debug.WriteLine($"ListWorkspaceDocsAsync failed: HTTP {(int)resp.StatusCode}");
+                return list;
+            }
+
+            var root = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct));
+            if (root?["documents"] is JsonArray docs)
+            {
+                foreach (var d in docs)
+                {
+                    if (d?["fields"] is { } fields) list.Add(fields);
+                }
+            }
+
+            pageToken = root?["nextPageToken"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(pageToken))
+            {
+                break;
             }
         }
         return list;
@@ -586,16 +646,36 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
             {
                 fields["signingSecret"] = new { stringValue = signingSecret };
             }
-            using var req = new HttpRequestMessage(HttpMethod.Patch, url)
+
+            var activeToken = token;
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                Content = JsonContent.Create(new { fields })
-            };
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var resp = await _http.SendAsync(req, ct);
-            return resp.IsSuccessStatusCode;
+                using var req = new HttpRequestMessage(HttpMethod.Patch, url)
+                {
+                    Content = JsonContent.Create(new { fields })
+                };
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", activeToken);
+                using var resp = await _http.SendAsync(req, ct);
+                if (resp.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
+                {
+                    var refreshed = await TryRefreshIdTokenAsync(ct);
+                    if (!string.IsNullOrWhiteSpace(refreshed))
+                    {
+                        activeToken = refreshed;
+                        continue;
+                    }
+                }
+                if (!resp.IsSuccessStatusCode)
+                {
+                    System.Diagnostics.Debug.WriteLine($"UpsertWorkspaceDocAsync ({docId}) failed: HTTP {(int)resp.StatusCode}");
+                }
+                return resp.IsSuccessStatusCode;
+            }
+            return false;
         }
-        catch
+        catch (Exception ex)
         {
+            System.Diagnostics.Debug.WriteLine($"UpsertWorkspaceDocAsync error: {ex.Message}");
             return false;
         }
     }
@@ -787,6 +867,11 @@ public sealed class FirebaseCloudinaryCloudApi : ICloudApi
     {
         var token = await _session.GetAccessTokenAsync();
         if (!string.IsNullOrWhiteSpace(token)) return token;
+        return await TryRefreshIdTokenAsync(ct);
+    }
+
+    private async Task<string?> TryRefreshIdTokenAsync(CancellationToken ct)
+    {
         var refresh = await _session.GetRefreshTokenAsync();
         if (string.IsNullOrWhiteSpace(refresh)) return null;
         var res = await RefreshTokenAsync(refresh, ct);

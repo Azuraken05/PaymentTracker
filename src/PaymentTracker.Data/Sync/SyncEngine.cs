@@ -1,3 +1,4 @@
+using System.Text.Json;
 using PaymentTracker.Core.Enums;
 using PaymentTracker.Core.Models;
 using PaymentTracker.Core.Services;
@@ -105,8 +106,10 @@ public sealed class SyncEngine
 
             // 2. Discover cloud rooms & pull incremental updates
             var remoteRooms = await _cloudApi.GetRoomsAsync(ct);
+            var remoteRoomIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (room, membership, secret) in remoteRooms)
             {
+                remoteRoomIds.Add(room.Id);
                 await _store.UpsertRoomAsync(room);
                 await _store.UpsertMemberAsync(membership);
                 if (!string.IsNullOrWhiteSpace(secret))
@@ -115,7 +118,17 @@ public sealed class SyncEngine
                 }
             }
 
+            // Push any local cloud-eligible rooms missing from remote (e.g., created locally before first sync)
             var localRooms = (await _store.GetRoomsAsync()).Where(r => !r.IsLocalWorkspace).ToList();
+            foreach (var localRoom in localRooms)
+            {
+                if (remoteRoomIds.Contains(localRoom.Id)) continue;
+                var secret = await _secretStore.GetAsync(LedgerWorkspaceService.SecretKeyForRoom(localRoom.Id))
+                             ?? RoomSecurityService.GenerateSigningSecretHex();
+                await _secretStore.SetAsync(LedgerWorkspaceService.SecretKeyForRoom(localRoom.Id), secret);
+                await _cloudApi.CreateRoomAsync(localRoom, secret, ct);
+            }
+
             foreach (var room in localRooms)
             {
                 var cursor = _cursors.GetCursor(room.Id);
@@ -129,6 +142,24 @@ public sealed class SyncEngine
 
                 await ApplyPullChangesAsync(pull);
                 _cursors.SetCursor(room.Id, pull.Cursor);
+
+                // Reconcile any local non-deleted folders/subfolders missing from remote
+                var pulledSectionIds = pull.Sections.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
+                var missingSections = (await _store.GetSectionsAsync(room.Id))
+                    .Where(s => !s.IsDeleted && !pulledSectionIds.Contains(s.Id))
+                    .Select(s => new SyncOutboxItem
+                    {
+                        RoomId = room.Id,
+                        EntityType = "Section",
+                        EntityId = s.Id,
+                        Operation = SyncOperation.Upsert,
+                        PayloadJson = JsonSerializer.Serialize(s)
+                    })
+                    .ToList();
+                if (missingSections.Count > 0)
+                {
+                    await _cloudApi.PushOutboxAsync(room.Id, missingSections, ct);
+                }
             }
 
             var entitlements = await _cloudApi.GetEntitlementsAsync(ct);

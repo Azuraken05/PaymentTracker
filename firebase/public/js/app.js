@@ -269,11 +269,45 @@ async function triggerManualSync() {
   renderView();
 }
 
+let autoSyncInFlight = false;
+let lastAutoSyncMs = 0;
+
+async function maybeAutoSyncWorkspace(force = false) {
+  if (state.mode !== "cloud" || !state.user || !navigator.onLine || autoSyncInFlight) return;
+  const now = Date.now();
+  if (!force && now - lastAutoSyncMs < 8000) return;
+  autoSyncInFlight = true;
+  lastAutoSyncMs = now;
+  try {
+    const res = await syncWorkspaceAll();
+    if (res && (res.updated > 0 || res.pushed > 0)) {
+      await reloadData();
+      renderView();
+    } else {
+      updateSyncChip();
+    }
+  } catch {
+    // Keep offline/cached view
+  } finally {
+    autoSyncInFlight = false;
+  }
+}
+
 document.getElementById("sync-status-chip")?.addEventListener("click", triggerManualSync);
 document.getElementById("mobile-sync-status-chip")?.addEventListener("click", async () => {
   await triggerManualSync();
   closeMobileMenu();
 });
+window.addEventListener("focus", () => { void maybeAutoSyncWorkspace(); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void maybeAutoSyncWorkspace();
+});
+setInterval(() => {
+  const shell = document.getElementById("app-shell");
+  if (!document.hidden && shell && !shell.classList.contains("hidden")) {
+    void maybeAutoSyncWorkspace();
+  }
+}, 25000);
 
 function activeRoom() {
   const r = state.cash.rooms.find((x) => x.Id === state.activeRoomId) || state.cash.rooms[0] || null;
@@ -659,6 +693,9 @@ document.querySelectorAll(".nav-item[data-nav]").forEach((btn) => {
     closeMobileMenu();
     syncNavActiveState();
     renderView();
+    if (state.nav === "home" || state.nav === "ledger") {
+      void maybeAutoSyncWorkspace();
+    }
   });
 });
 
@@ -693,6 +730,9 @@ function goNav(nav, sectionId = null) {
   closeMobileMenu();
   syncNavActiveState();
   renderView();
+  if (nav === "home" || nav === "ledger") {
+    void maybeAutoSyncWorkspace();
+  }
 }
 
 /* ---------- Render Views ---------- */
@@ -2642,7 +2682,11 @@ async function exportRoomBackup(room) {
   downloadTextFile(json, name);
 }
 
-function openRoomSwitcherModal() {
+async function openRoomSwitcherModal() {
+  if (state.mode === "cloud" && state.user && navigator.onLine) {
+    await syncWorkspaceAll().catch(() => {});
+    await reloadData();
+  }
   showModal(`
     <h3 style="margin-top:0;">Switch or Create Room</h3>
     <div class="stack">

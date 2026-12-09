@@ -12,30 +12,33 @@
     </ContentPage.Resources>
     <Grid RowDefinitions="Auto,*">
         <VerticalStackLayout Padding="16,12,16,8" Spacing="10">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                 <Label Text="Audit Trail" Style="{DynamicResource PageTitleLabel}" VerticalTextAlignment="Center" />
-                <Button Grid.Column="1" Text="CRUD Tracker" Style="{DynamicResource AccentButton}" HeightRequest="38" Command="{Binding OpenCrudTrackerCommand}" />
+                <Button Grid.Column="1" Text="Audit Log" Style="{DynamicResource AccentButton}" HeightRequest="38" Padding="14,0" Command="{Binding OpenCrudTrackerCommand}" />
             </Grid>
 
             <Border Style="{DynamicResource InputFieldBorder}" Padding="8,0">
                 <SearchBar Placeholder="Search logs, receipt #, or officer..." Text="{Binding SearchQuery}" />
             </Border>
 
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <CollectionView ItemsSource="{Binding CategoryFilters}" HeightRequest="42" ItemsLayout="HorizontalList">
-                    <CollectionView.ItemTemplate>
-                        <DataTemplate x:DataType="x:String">
-                            <Button Text="{Binding .}"
-                                    Style="{DynamicResource SecondaryButton}"
-                                    HeightRequest="36"
-                                    Margin="0,0,6,0"
-                                    Command="{Binding Source={RelativeSource AncestorType={x:Type vm:ActivityViewModel}}, Path=SetCategoryFilterCommand}"
-                                    CommandParameter="{Binding .}" />
-                        </DataTemplate>
-                    </CollectionView.ItemTemplate>
-                </CollectionView>
-                <Picker Grid.Column="1" WidthRequest="140" ItemsSource="{Binding MemberFilters}" SelectedItem="{Binding SelectedMemberFilter}" />
-            </Grid>
+            <CollectionView ItemsSource="{Binding CategoryFilters}" HeightRequest="44" ItemsLayout="HorizontalList" HorizontalScrollBarVisibility="Never">
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                        <Button Text="{Binding .}"
+                                Style="{DynamicResource SecondaryButton}"
+                                HeightRequest="38"
+                                CornerRadius="12"
+                                Padding="14,0"
+                                Margin="0,0,8,0"
+                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:ActivityViewModel}}, Path=SetCategoryFilterCommand}"
+                                CommandParameter="{Binding .}" />
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+
+            <Border Style="{DynamicResource InputFieldBorder}">
+                <Picker ItemsSource="{Binding MemberFilters}" SelectedItem="{Binding SelectedMemberFilter}" />
+            </Border>
         </VerticalStackLayout>
 
         <CollectionView Grid.Row="1" ItemsSource="{Binding FilteredLogs}" Margin="16,0,16,16">

@@ -19,9 +19,23 @@ public class MainActivity : MauiAppCompatActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        CrossFingerprint.SetCurrentActivityResolver(() => this);
+        try
+        {
+            CrossFingerprint.SetCurrentActivityResolver(() => this);
+        }
+        catch
+        {
+            // Keep app startup resilient if biometric resolver registration fails
+        }
 #if ANDROID
-        CrossMauiMTAdmob.Current.Init(this, "ca-app-pub-3940256099942544~3347511713");
+        try
+        {
+            CrossMauiMTAdmob.Current.Init(this, "ca-app-pub-3940256099942544~3347511713");
+        }
+        catch
+        {
+            // Keep app startup resilient when Play Services / AdMob is unavailable
+        }
 #endif
     }
 

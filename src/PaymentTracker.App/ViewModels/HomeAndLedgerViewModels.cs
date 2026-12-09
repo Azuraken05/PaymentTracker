@@ -512,6 +512,8 @@ public partial class LedgerViewModel : BaseViewModel
     private readonly ILocalWorkspaceStore _store;
     private readonly ISessionService _session;
     private readonly LedgerWorkspaceService _workspace;
+    private readonly SyncEngine _syncEngine;
+    private DateTime _lastAutoSyncUtc = DateTime.MinValue;
 
     [ObservableProperty] private string _searchQuery = string.Empty;
     [ObservableProperty] private bool _canCreateFolder = true;
@@ -524,17 +526,34 @@ public partial class LedgerViewModel : BaseViewModel
     public LedgerViewModel(
         ILocalWorkspaceStore store,
         ISessionService session,
-        LedgerWorkspaceService workspace)
+        LedgerWorkspaceService workspace,
+        SyncEngine syncEngine)
     {
         _store = store;
         _session = session;
         _workspace = workspace;
+        _syncEngine = syncEngine;
     }
 
     partial void OnSearchQueryChanged(string value) => ApplyFilter();
 
     public async Task LoadAsync()
     {
+        if (Connectivity.Current.NetworkAccess == NetworkAccess.Internet &&
+            !string.IsNullOrWhiteSpace(_session.Current.UserId) &&
+            (DateTime.UtcNow - _lastAutoSyncUtc).TotalSeconds > 5)
+        {
+            _lastAutoSyncUtc = DateTime.UtcNow;
+            try
+            {
+                await _syncEngine.SynchronizeAsync(true);
+            }
+            catch
+            {
+                // Offline-first fallback to cached SQLite sections
+            }
+        }
+
         var roomId = _session.Current.ActiveRoomId;
         if (string.IsNullOrWhiteSpace(roomId))
         {
@@ -614,6 +633,11 @@ public partial class LedgerViewModel : BaseViewModel
             await RunBusyAsync("Creating folder...", async () =>
             {
                 await _workspace.CreateSectionAsync(roomId, name, string.Empty, Math.Max(0m, targetFee));
+                if (Connectivity.Current.NetworkAccess == NetworkAccess.Internet)
+                {
+                    _lastAutoSyncUtc = DateTime.UtcNow;
+                    await _syncEngine.SynchronizeAsync(true);
+                }
                 await LoadAsync();
             });
         }
@@ -642,6 +666,7 @@ public partial class FolderDetailViewModel : BaseViewModel
     private readonly ISessionService _session;
     private readonly LedgerWorkspaceService _workspace;
     private readonly IFeatureGate _featureGate;
+    private readonly SyncEngine _syncEngine;
 
     [ObservableProperty] private string _sectionId = string.Empty;
     [ObservableProperty] private string _breadcrumbText = "Ledger";
@@ -695,12 +720,14 @@ public partial class FolderDetailViewModel : BaseViewModel
         ILocalWorkspaceStore store,
         ISessionService session,
         LedgerWorkspaceService workspace,
-        IFeatureGate featureGate)
+        IFeatureGate featureGate,
+        SyncEngine syncEngine)
     {
         _store = store;
         _session = session;
         _workspace = workspace;
         _featureGate = featureGate;
+        _syncEngine = syncEngine;
     }
 
     partial void OnSelectedSegmentChanged(int value)
@@ -735,6 +762,10 @@ public partial class FolderDetailViewModel : BaseViewModel
         try
         {
             await _workspace.UpdateSectionMergeAsync(_room!.Id, _section!.Id, merge);
+            if (Connectivity.Current.NetworkAccess == NetworkAccess.Internet)
+            {
+                _ = _syncEngine.SynchronizeAsync(true);
+            }
         }
         catch (DomainRuleException ex)
         {
@@ -899,6 +930,10 @@ public partial class FolderDetailViewModel : BaseViewModel
         try
         {
             await _workspace.CreateSectionAsync(_room.Id, name, string.Empty, _section.TargetFeeAmount, _section.Id);
+            if (Connectivity.Current.NetworkAccess == NetworkAccess.Internet)
+            {
+                await _syncEngine.SynchronizeAsync(true);
+            }
             await LoadAsync();
         }
         catch (DomainRuleException ex)

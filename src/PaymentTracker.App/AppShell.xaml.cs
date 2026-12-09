@@ -26,6 +26,7 @@ public partial class AppShell : Shell
         Routing.RegisterRoute(nameof(PaywallPage), typeof(PaywallPage));
         Routing.RegisterRoute(nameof(AppLockPage), typeof(AppLockPage));
         Routing.RegisterRoute(nameof(AssistantChatPage), typeof(AssistantChatPage));
+        Routing.RegisterRoute(nameof(StudentViewPage), typeof(StudentViewPage));
 
         SizeChanged += OnShellSizeChanged;
     }

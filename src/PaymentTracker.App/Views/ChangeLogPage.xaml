@@ -7,16 +7,16 @@
              xmlns:conv="clr-namespace:PaymentTracker.App.Converters"
              x:Class="PaymentTracker.App.Views.ChangeLogPage"
              x:DataType="vm:ChangeLogViewModel"
-             Title="CRUD Tracker">
+             Title="Audit Log">
     <ContentPage.Resources>
         <conv:UtcTicksToDateTimeConverter x:Key="TicksToDate" />
     </ContentPage.Resources>
     <Grid RowDefinitions="Auto,*">
         <VerticalStackLayout Padding="16,12,16,8" Spacing="10" MaximumWidthRequest="960" HorizontalOptions="Fill">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                <Label Text="CRUD Activity &amp; Diffs" Style="{DynamicResource PageTitleLabel}" VerticalTextAlignment="Center" />
-                <Button Grid.Column="1" Text="Verify Chain" Style="{DynamicResource SecondaryButton}" HeightRequest="38" Command="{Binding VerifyChainCommand}" />
-                <Button Grid.Column="2" Text="Export CSV" Style="{DynamicResource AccentButton}" HeightRequest="38" Command="{Binding ExportCsvCommand}" />
+            <Label Text="Audit Log &amp; Diffs" Style="{DynamicResource PageTitleLabel}" />
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                <Button Text="Verify Chain" Style="{DynamicResource SecondaryButton}" HeightRequest="38" Command="{Binding VerifyChainCommand}" />
+                <Button Grid.Column="1" Text="Export CSV" Style="{DynamicResource AccentButton}" HeightRequest="38" Command="{Binding ExportCsvCommand}" />
             </Grid>
 
             <Label Text="{Binding ChainStatusText}" FontSize="12" TextColor="{DynamicResource AccentColor}" FontFamily="JakartaSemiBold" />

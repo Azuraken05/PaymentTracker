@@ -319,10 +319,10 @@ public partial class ChangeLogViewModel : BaseViewModel
         var csv = ChangeLogService.ExportCsv(FilteredEntries);
         var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
         using var stream = new MemoryStream(bytes);
-        var res = await CommunityToolkit.Maui.Storage.FileSaver.Default.SaveAsync($"CRUD_Tracker_{DateTime.Now:yyyyMMdd_HHmm}.csv", stream, CancellationToken.None);
+        var res = await CommunityToolkit.Maui.Storage.FileSaver.Default.SaveAsync($"Audit_Log_{DateTime.Now:yyyyMMdd_HHmm}.csv", stream, CancellationToken.None);
         if (res.IsSuccessful)
         {
-            await ShowAlertAsync("Exported", "CRUD Tracker CSV saved.");
+            await ShowAlertAsync("Exported", "Audit Log CSV saved.");
         }
     }
 }

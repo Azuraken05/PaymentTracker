@@ -92,6 +92,9 @@ public partial class MeViewModel : BaseViewModel
     [RelayCommand]
     private async Task OpenCashCountAsync() => await Shell.Current.GoToAsync("CashCountPage");
 
+    [RelayCommand]
+    private async Task OpenStudentViewAsync() => await Shell.Current.GoToAsync("StudentViewPage");
+
     private string FormatCloudServerLabel() => _cloudOptions.EffectiveMode switch
     {
         CloudBackendMode.Firebase => "Cloud: Firebase Auth + Cloudinary",
@@ -165,42 +168,73 @@ public partial class MeViewModel : BaseViewModel
     }
 }
 
+public sealed record RoomSwitchItem(Room Room, bool IsActive);
+
 public partial class RoomSwitcherViewModel : BaseViewModel
 {
     private readonly ILocalWorkspaceStore _store;
     private readonly ISessionService _session;
     private readonly IFeatureGate _featureGate;
+    private readonly SyncEngine _syncEngine;
 
     [ObservableProperty] private bool _isArchivedExpanded;
     [ObservableProperty] private string _archivedHeaderText = "Archived Rooms (0)";
     [ObservableProperty] private bool _hasArchivedRooms;
     [ObservableProperty] private bool _isCloudMode;
+    [ObservableProperty] private string _currentRoomName = "No Active Room";
+    [ObservableProperty] private string _currentRoomKey = string.Empty;
 
-    public ObservableCollection<Room> ActiveRooms { get; } = [];
-    public ObservableCollection<Room> ArchivedRooms { get; } = [];
+    public ObservableCollection<RoomSwitchItem> ActiveRooms { get; } = [];
+    public ObservableCollection<RoomSwitchItem> ArchivedRooms { get; } = [];
 
     public RoomSwitcherViewModel(
         ILocalWorkspaceStore store,
         ISessionService session,
-        IFeatureGate featureGate)
+        IFeatureGate featureGate,
+        SyncEngine syncEngine)
     {
         _store = store;
         _session = session;
         _featureGate = featureGate;
+        _syncEngine = syncEngine;
     }
 
     public async Task LoadAsync()
     {
         IsCloudMode = true;
+        if (Connectivity.Current.NetworkAccess == NetworkAccess.Internet &&
+            !string.IsNullOrWhiteSpace(_session.Current.UserId))
+        {
+            try
+            {
+                await _syncEngine.SynchronizeAsync(true);
+            }
+            catch
+            {
+                // Offline-first fallback to cached local rooms
+            }
+        }
         var rooms = await _store.GetRoomsAsync();
+        var activeId = _session.Current.ActiveRoomId;
         ActiveRooms.Clear();
         ArchivedRooms.Clear();
 
-        foreach (var r in rooms.Where(r => !r.IsDeleted))
+        Room? currentRoom = null;
+        foreach (var r in rooms.Where(r => !r.IsDeleted).OrderByDescending(r => string.Equals(r.Id, activeId, StringComparison.Ordinal)).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
         {
-            if (r.IsArchived) ArchivedRooms.Add(r);
-            else ActiveRooms.Add(r);
+            var isActive = string.Equals(r.Id, activeId, StringComparison.Ordinal);
+            if (isActive) currentRoom = r;
+            var item = new RoomSwitchItem(r, isActive);
+            if (r.IsArchived) ArchivedRooms.Add(item);
+            else ActiveRooms.Add(item);
         }
+
+        if (currentRoom is null && ActiveRooms.Count > 0)
+        {
+            currentRoom = ActiveRooms[0].Room;
+        }
+        CurrentRoomName = currentRoom?.Name ?? "No Active Room";
+        CurrentRoomKey = currentRoom is null ? string.Empty : $"Key: {currentRoom.RoomKey}";
 
         HasArchivedRooms = ArchivedRooms.Count > 0;
         ArchivedHeaderText = $"Archived Rooms ({ArchivedRooms.Count})";
@@ -210,9 +244,9 @@ public partial class RoomSwitcherViewModel : BaseViewModel
     private void ToggleArchived() => IsArchivedExpanded = !IsArchivedExpanded;
 
     [RelayCommand]
-    private async Task SelectRoomAsync(Room room)
+    private async Task SelectRoomAsync(RoomSwitchItem item)
     {
-        await _session.SetActiveRoomIdAsync(room.Id);
+        await _session.SetActiveRoomIdAsync(item.Room.Id);
         await Shell.Current.GoToAsync("..");
     }
 
@@ -220,7 +254,7 @@ public partial class RoomSwitcherViewModel : BaseViewModel
     private async Task CreateRoomAsync()
     {
         var entitlements = await _store.GetEntitlementsAsync();
-        var activeCloudCount = ActiveRooms.Count(r => !r.IsLocalWorkspace);
+        var activeCloudCount = ActiveRooms.Count(r => !r.Room.IsLocalWorkspace);
         var gate = _featureGate.Check(Feature.CreateCloudRoom, entitlements, currentCount: activeCloudCount);
         if (!gate.IsAllowed)
         {
